@@ -43,6 +43,29 @@ impl<T> Trie<T> {
         node.value = Some(value);
     }
 
+    /// The longest stored sequence that is a PREFIX of `keys`:
+    /// `Some((length, value))` — one walk instead of one [`Self::get`] per
+    /// prefix length (trie-miss recovery feeds this on every unmatched key).
+    pub fn longest_prefix(&self, keys: &[Key]) -> Option<(usize, &T)> {
+        let mut node = self;
+        let mut best = None;
+        for (i, key) in keys.iter().enumerate() {
+            match node.children.get(key) {
+                Some(child) => node = child,
+                None => break,
+            }
+            if let Some(value) = &node.value {
+                best = Some((i + 1, value));
+            }
+            // a leaf ends every sequence through it — nothing longer is
+            // stored below (same rule as `get`'s dead-end check)
+            if node.children.is_empty() {
+                break;
+            }
+        }
+        best
+    }
+
     /// Walk from the root following `keys`. Terminal on the last key wins;
     /// anything else is reported per [`Walk`].
     pub fn get(&self, keys: &[Key]) -> Walk<'_, T> {

@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use vimcore::buffer::{VimBuffer, VimBufferMut};
-use vimcore::host::{RoHost, VimHost, VimHostRo};
+use vimcore::host::{VimHost, VimHostRo};
 use vimcore::key::Key;
 use vimcore::mode::Mode;
 use vimcore::state::{Ctx, CtxRo, KeyResult, VimState};

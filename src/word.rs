@@ -100,7 +100,11 @@ fn next_non_blank(buf: &dyn VimBuffer, offset: usize) -> Option<usize> {
         match buf.char_at(o) {
             None => return None,
             Some('\n') => o += 1,
-            Some(c) if c.is_whitespace() => o += c.len_utf8(),
+            // classified through char_class like every other scan — the
+            // `is_whitespace` blanket counted a bare CR as blank, so `e`
+            // sailed across the ^M that `w`/`b` must stop on (audit B8's
+            // own rule, violated only here)
+            Some(c) if char_class(c) == Class::Blank => o += c.len_utf8(),
             Some(_) => return Some(o),
         }
     }

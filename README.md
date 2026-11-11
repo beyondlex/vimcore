@@ -52,6 +52,14 @@ Internally the engine uses UTF-8 byte offsets uniformly, and all state
 needed for rendering (mode, cursor, visual selection, search highlight)
 is readable.
 
+### Large files
+
+With `'hlsearch'` active (the default), every edit re-runs the search
+scan over the whole buffer so highlights follow the text. On huge
+buffers hosts can turn that live republish off and refresh on their own
+schedule instead (`vim.set_hlsearch_live_update(false)`, then
+`vim.refresh_highlights(...)`).
+
 ## Read-only hosts (diff view / logs / previews)
 
 Pure viewing hosts cannot provide `VimBufferMut`'s write primitives, yet

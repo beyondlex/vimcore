@@ -2884,9 +2884,10 @@ for oracle evidence, then changed the engine.
 10. ~~`\\"` escaped quotes~~ (**fixed in Round 14**: `quote_positions` decides by backslash
     run length mod 2; the quote after `\\"` now pairs correctly as a literal backslash + a
     real quote).
-11. ~~insert-mode `<C-w>`/`<C-u>` at line start did not delete the newline~~ (**fixed in
-    Round 9**: at line start `<C-w>`/`<C-u>` join with the previous line; rejected with a
-    beep inside block-insert sessions).
+11. ~~insert-mode `<C-w>`/`<C-u>` at line start did not delete the newline~~ (Round 9
+    implemented a join; **Round 30's typeahead probes REVERSED that**: vim 9.1 deletes
+    NOTHING when there is no character before the cursor on this line — bs default and
+    bs=start agree — so the engine no longer joins, and block-insert strokes beep).
 12. **`:g`, `:normal`, functions/autocmd are unsupported**, routed to E492 or the rc
     `ignored` collection (the same trade-off as IdeaVim). (`:sort` was implemented in
     Round 23: `ex_sort`, incl. E475/numeric sort/`u` dedup/`!` reversal.) The
@@ -2902,6 +2903,10 @@ for oracle evidence, then changed the engine.
 15. **Block copy pasted via `o`/`A` into insert does not handle multi-line text**: when the
     block-inserted copy contains `\n`, every line gets pasted in (no host-visible breakage,
     but the semantics are not aligned with vim).
+16. **Bare `:@` rings instead of repeating the last `:@` register** (vim's
+    `execreg_lastc`): the engine tracks no last-executed-register slot, so `:@` reads the
+    never-written `'@'` slot and bells; `:@:` (last Ex command via `":`) works.
+    Documented on `ex_at` (2026-11 review).
 
 ## 6. Performance notes
 

@@ -623,9 +623,13 @@ impl VimState {
             // align by DISPLAY column (wide chars cover two cells): vim pads
             // to the next multiple of 'tabstop' of the virtual column (9.1
             // probe: '中文' + Tab at display col 4, ts=4 → four spaces; the
-            // old BYTE-column math (6 % 4) gave two and broke the grid)
+            // old BYTE-column math (6 % 4) gave two and broke the grid).
+            // The column itself must EXPAND TABS by 'tabstop' too (vim's
+            // get_nolist_virtcol): a leading TAB counts ts cells — the old
+            // ts=1 read made `\tfoo` + Tab pad four spaces where vim pads
+            // one (oracle: file bytes `0966 6f6f 200a`)
             let ts = self.options.tabstop.max(1);
-            let col = crate::buffer::display_column(ctx.buf, self.cursor.offset);
+            let col = crate::buffer::display_column_with(ctx.buf, self.cursor.offset, ts);
             let spaces = ts - (col % ts);
             self.insert_text_at_cursor(ctx, &" ".repeat(spaces));
         } else {
@@ -635,14 +639,12 @@ impl VimState {
 
     /// `<C-w>`: delete the word before the cursor, like typing `b` then
     /// deleting. Word classes follow normal mode (`(`, `bar`, `)` are three
-    /// separate words). A deletion whose word run crosses the line start
-    /// JOINS the line with its predecessor instead — vim deletes exactly
-    /// the newline (`backspace=eol` shape, the common config; a glued word
-    /// from a line-start combining mark reaches here). At the line start
-    /// with nothing typed the stroke is a NO-OP — round 30's typeahead
-    /// probes REVERSED the round-9 claim of a join: vim 9.1 deletes nothing
-    /// when there is no character before the cursor on this line (bs default
-    /// and bs=start probes agree), so the engine no longer joins there.
+    /// separate words). Whitespace between the line start and the cursor
+    /// goes in ONE stroke (the autoindent wipe). At the line start with
+    /// nothing typed the stroke is a NO-OP — round 30's typeahead probes
+    /// REVERSED the round-9 claim of a join: vim 9.1 deletes nothing when
+    /// there is no character before the cursor on this line (bs default and
+    /// bs=start probes agree), so the engine never joins lines here.
     ///
     /// The deletion never backs over the line's TYPING START
     /// ([`VimState::insert_typed_start`]) — vim deletes newly entered
@@ -659,8 +661,7 @@ impl VimState {
         // stroke (vim 9.1 probes: `i<C-w>` from c2/c3 of `  y` wipes the run
         // back to col 1 — the autoindent wipe; the old code fell through to
         // the JOIN branch because prev_word_start crosses the line, and then
-        // peeled exactly one byte per press). A JOIN stays a col-1-only
-        // stroke: mid-run presses never merge lines. The wipe floors at the
+        // peeled exactly one byte per press). The wipe floors at the
         // typing start like every other stroke, so pre-existing indent
         // behind the session's first typed character survives.
         if at > line_start
@@ -689,36 +690,16 @@ impl VimState {
             .unwrap_or(line_start)
             .max(line_start);
         let target = word::prev_word_start(ctx.buf, at, false).max(floor);
-        if target >= line_start {
-            if target < at {
-                // words/indent on THIS row only — the row survives as a row,
-                // so block sessions are unaffected
-                self.insert_delete_typed_span(ctx, target..at);
-                self.cursor.offset = target;
-            }
-            return;
+        if target < at {
+            // words/indent on THIS row only — the row survives as a row, so
+            // block sessions are unaffected. `target` can never cross the
+            // line start (the floor is line-start-clamped), so the deleted
+            // span is always within this line.
+            self.insert_delete_typed_span(ctx, target..at);
+            self.cursor.offset = target;
         }
-        if self.in_block_insert() {
-            ctx.host.bell();
-            return;
-        }
-        if at > 0 {
-            // join with the previous line: delete the NEWLINE at the line
-            // boundary — never the byte before the cursor. `at` can sit
-            // mid-line here (the word's run start was found on the previous
-            // line, e.g. the cursor word is glued across the join point by
-            // a line-start combining mark): `at-1..at` then deleted an
-            // arbitrary byte — mid-character on a multi-byte tail (host
-            // panic: fuzz round 25) or a real char with no join at all.
-            // Reachable only with the floor at the line start (nothing
-            // typed past it), so no typed-span bookkeeping applies.
-            let join_at = line_start - 1;
-            self.begin_edit();
-            self.edit_delete(ctx, join_at..line_start);
-            self.cursor.offset = join_at;
-            self.republish_search(ctx);
-            ctx.host.changed();
-        }
+        // else: nothing before the cursor on this line — vim deletes
+        // nothing (round 30, no join)
     }
 
     /// `<C-u>`: delete the newly typed characters on this line — vim's

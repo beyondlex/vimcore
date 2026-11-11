@@ -1319,6 +1319,7 @@ fn word_object_probe_floors_to_char_boundary_at_line_end() {
             big: false,
         },
         1,
+        true,
     );
     assert_eq!(r.map(|x| (x.start, x.end)), Some((7, 10)));
 }
@@ -2735,4 +2736,426 @@ fn visual_block_put_overflow_merges_into_the_next_line() {
     f.feed(["<C-v>", "j", "j", "y"]); // ["a", "b", "c"]
     f.feed(["3", "G", "<C-v>", "j", "p"]); // selection = lines 2-3
     assert_eq!(f.text(), "aa\nbb\nac\nbd\ncee\nff\n");
+}
+
+// ---- 2026-11 review pass (oracle-evidenced fixes) ---------------------------
+
+#[test]
+fn mode_is_normal_after_visual_p() {
+    // vim 9.1: do_put clears VIsual_active unconditionally (register.c:2332)
+    // — visual `P` ends visual mode exactly like `p`. PTY oracle:
+    // `ylvllPA!<Esc>` on "abcdef" → "adef!" (the A appended, so P left
+    // Visual); the engine used to keep the stale selection alive.
+    let mut f = Fixture::new("abcdef\n");
+    f.feed(["y", "l", "v", "l", "l", "P"]);
+    assert!(
+        !matches!(f.vim.mode, vimcore::mode::Mode::Visual { .. }),
+        "vim 9.1: visual P exits visual mode, got {:?}",
+        f.vim.mode
+    );
+    f.feed(["A"]);
+    f.type_text("!");
+    f.feed(["<Esc>"]);
+    assert_eq!(
+        f.text(),
+        "adef!\n",
+        "A after visual P appends like normal mode"
+    );
+}
+
+#[test]
+fn gv_after_visual_put_reselects_put_text() {
+    // vim 9.1 PTY oracle: `ylvllpgvx` on "abcdef" → "def" — nv_put_opt
+    // rewrites b_visual to the just-put range (b_op_start/b_op_end). The
+    // old pending-stash reselected the REPLACED span (engine gave "f").
+    let mut f = Fixture::new("abcdef\n");
+    f.feed(["y", "l", "v", "l", "l", "p", "g", "v", "x"]);
+    assert_eq!(
+        f.text(),
+        "def\n",
+        "gv after visual p reselects the pasted text"
+    );
+}
+
+#[test]
+fn gv_after_visual_put_linewise_reselects_pasted_lines() {
+    // vim 9.1: `yy V p gvy` yanks back the pasted line ("abc\n") — the
+    // b_visual rewrite covers the pasted lines
+    let mut f = Fixture::new("abc\ndef\nghi\n");
+    f.feed(["y", "y", "j", "V", "p", "g", "v", "y"]);
+    let unnamed = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('"')
+        .map(|r| r.text.clone());
+    assert_eq!(
+        unnamed.as_deref(),
+        Some("abc\n"),
+        "gv after Vp reselects the pasted line"
+    );
+}
+
+#[test]
+fn visual_char_insert_dot_replays_the_selection() {
+    // vim 9.1 PTY oracle: `viwIhi<Esc>w.` on "one two three" →
+    // "hione hitwo three" — `.` replays [v,i,w,I,hi,Esc] wholesale, so the
+    // replay re-selects the word. exit_visual's discard_change_record used
+    // to wipe the visual keys, leaving `.` a bare insert.
+    let mut f = Fixture::new("one two three\n");
+    f.feed(["v", "i", "w", "I"]);
+    f.type_text("hi");
+    f.feed(["<Esc>", "w", "."]);
+    assert_eq!(
+        f.text(),
+        "hione hitwo three\n",
+        "vim 9.1: dot replays the whole visual-insert sequence"
+    );
+}
+
+#[test]
+fn visual_line_append_dot_replays_the_selection() {
+    // vim 9.1 PTY oracle: `VjI-<Esc>j.` on three lines re-inserts the dash
+    // at the next line's start
+    let mut f = Fixture::new("aaa bbb ccc\nddd eee fff\nggg hhh iii\n");
+    f.feed(["V", "j", "I"]);
+    f.type_text("-");
+    f.feed(["<Esc>", "j", "."]);
+    assert_eq!(
+        f.text(),
+        "-aaa bbb ccc\n-ddd eee fff\nggg hhh iii\n",
+        "vim 9.1 PTY oracle: round 1 dashes line 1, the dot replay dashes the\n         next selection's first line — the last line stays untouched"
+    );
+}
+
+#[test]
+fn float_increment_records_the_changelist() {
+    // the float arm of C-a skipped `bump`: no changelist entry, no `'.`,
+    // no host.changed() — unlike the integer path (replace_number).
+    // `g;` must jump back to the changed line.
+    let mut f = Fixture::new("1.5\nmarker\n");
+    f.feed(["<C-a>", "G", "g", ";"]);
+    assert_eq!(
+        f.line(),
+        0,
+        "vim 9.1: float C-a adds a changelist entry (g; jumps back)"
+    );
+}
+
+#[test]
+fn delete_key_bells_on_an_empty_line() {
+    // vim: <Del> on an empty line is a failed `x` — it beeps. The Del arm
+    // used to skip the bell the `x` arm has.
+    let mut f = Fixture::new("\n");
+    f.feed(["<Del>"]);
+    assert!(f.host.bells >= 1, "vim 9.1: <Del> on an empty line beeps");
+}
+
+#[test]
+fn blackhole_delete_via_special_jump_writes_no_registers() {
+    // vim 9.1 (PTY oracle via vimscript): `"_d%` on "(12)3" leaves BOTH
+    // `"1` and `""` empty — op_delete wraps the whole register write in
+    // `if (oap->regname != '_')` (ops.c:853). The engine used to run the
+    // use_reg_one ring shift for the blackhole too. The plain `d%`
+    // contrast writes both (`d%` → @1='(12)', @-='(12)').
+    let mut f = Fixture::new("(12)3\n");
+    f.feed(["\"", "_", "d", "%"]);
+    let regs = f.vim.registers.lock().unwrap();
+    assert_eq!(
+        regs.get('1').map(|r| r.text.clone()),
+        None,
+        "vim 9.1: a blackhole delete never writes the numbered ring"
+    );
+    assert_eq!(
+        regs.get('"').map(|r| r.text.clone()),
+        None,
+        "vim 9.1: a blackhole delete never touches the unnamed register"
+    );
+    drop(regs);
+    let mut f = Fixture::new("(12)3\n");
+    f.feed(["d", "%"]);
+    let regs = f.vim.registers.lock().unwrap();
+    assert_eq!(
+        regs.get('1').map(|r| r.text.clone()),
+        Some("(12)".to_owned()),
+        "contrast: d% writes \"1"
+    );
+}
+
+#[test]
+fn put_trailing_junk_is_e488() {
+    // vim 9.1: `:put 3x` → E488 "Trailing characters: x". The old token
+    // parse took `3` as the register and silently dropped the `x`.
+    let mut f = Fixture::new("abc\n");
+    f.feed([":", "p", "u", "t", " ", "3", "x", "<CR>"]);
+    assert_eq!(
+        f.text(),
+        "abc\n",
+        "nothing pastes when the argument is junk"
+    );
+    assert!(
+        f.host
+            .statuses
+            .iter()
+            .any(|s| s.contains("E488: Trailing characters: x")),
+        "statuses: {:?}",
+        f.host.statuses
+    );
+}
+
+#[test]
+fn put_multibyte_argument_does_not_panic() {
+    // `:pu 你好`: the register name is the token's first CHAR. The old
+    // `&tok[1..]` byte-sliced INSIDE the multi-byte 你 and panicked with
+    // "byte index 1 is not a char boundary" — keyboard-triggerable.
+    let mut f = Fixture::new("abc\n");
+    f.feed([":", "p", "u", " ", "你", "好", "<CR>"]);
+    assert_eq!(f.text(), "abc\n");
+    assert!(
+        f.host
+            .statuses
+            .iter()
+            .any(|s| s.contains("E488: Trailing characters: 你好")),
+        "statuses: {:?}",
+        f.host.statuses
+    );
+}
+
+#[test]
+fn ex_put_anchors_on_the_range_not_the_cursor() {
+    // vim 9.1 (PTY oracle): 15 lines, cursor line 1, `:10pu a` (register 2
+    // lines) pastes AFTER line 10. The old `anchor.min(cur)` pasted next to
+    // the cursor.
+    let initial: String = (1..=15).map(|i| format!("L{i}\n")).collect();
+    let mut f = Fixture::new(&initial);
+    f.feed(["y", "y"]); // unnamed = "L1\n" (one line)
+    f.feed([":", "1", "0", "p", "u", "<CR>"]);
+    let text = f.text();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 16, "one line pasted: {text:?}");
+    assert_eq!(lines[10], "L1", "the paste lands after line 10 (11th row)");
+    assert_eq!(lines[9], "L10", "line 10 stays put");
+}
+
+#[test]
+fn ex_put_empty_charwise_register_keeps_the_cursor() {
+    // `:0pu x` with an EMPTY charwise register: put inserts nothing, so
+    // pasted == 0. The old `anchor + pasted - 1` underflowed (anchor == 0)
+    // and the general shape also walked the cursor up a line.
+    let mut f = Fixture::new("one\ntwo\n");
+    f.vim.registers.lock().unwrap().store(
+        'x',
+        String::new(),
+        vimcore::registers::RegisterKind::Charwise,
+    );
+    f.feed([":", "0", "p", "u", " ", "x", "<CR>"]);
+    assert_eq!(
+        f.text(),
+        "one\ntwo\n",
+        "an empty charwise register pastes nothing"
+    );
+    assert_eq!(f.line(), 0, "the cursor does not move");
+}
+
+#[test]
+fn substitute_bang_is_a_delimiter() {
+    // vim 9.1 oracle: `:s!x!y!` on "xaxax" → "yaxax" — `:s` takes no
+    // forceit flag, so the first `!` delimits. The bar-splitting reader
+    // used to treat `!` as a bang flag and disagree with the dispatcher.
+    let mut f = Fixture::new("xaxax\n");
+    f.feed([":", "s", "!", "x", "!", "y", "!", "<CR>"]);
+    assert_eq!(f.text(), "yaxax\n", "vim 9.1: :s!x!y! substitutes x→y");
+}
+
+#[test]
+fn substitute_bang_variant_still_splits_on_bar() {
+    // `:s!x!y!|j`: after the substitute, `j` joins — the `|` is a command
+    // separator once the third delimiter closed.
+    let mut f = Fixture::new("xax\nmore\n");
+    f.feed([":", "s", "!", "x", "!", "y", "!", "|", "j", "<CR>"]);
+    assert_eq!(
+        f.text(),
+        "yax more\n",
+        "vim 9.1: :s!x!y!|j substitutes then joins (:j inserts the separator space)"
+    );
+}
+
+#[test]
+fn search_address_keeps_trailing_escaped_delimiter() {
+    // `:/foo\/<CR>`: the trailing `\/` is the PATTERN's escaped slash, not
+    // a closing delimiter. The old unconditional truncate made the pattern
+    // `foo\` and the regex compile failed.
+    let mut f = Fixture::new("bar\nfoo/baz\nqux\n");
+    f.feed([":", "/", "f", "o", "o", "\\", "/", "<CR>"]);
+    assert_eq!(f.line(), 1, "the search lands on the foo/ line");
+}
+
+#[test]
+fn registers_prefix_spellings_list() {
+    // vim 9.1: every unambiguous prefix of :registers is accepted (:regi).
+    let mut f = Fixture::new("abc\n");
+    f.feed(["y", "y"]);
+    f.feed([":", "r", "e", "g", "i", "<CR>"]);
+    assert!(
+        f.host
+            .statuses
+            .iter()
+            .any(|s| s.contains("Type Name Content")),
+        ":regi lists registers like :reg, statuses: {:?}",
+        f.host.statuses
+    );
+}
+
+#[test]
+fn join_overflow_count_saturates_instead_of_e488() {
+    // vim accepts `:j 77777777777777777777` and clamps (the
+    // Test_address_line_overflow rule :d/:y already followed). The plain
+    // usize parse turned overflow into "Trailing characters" garbage.
+    let mut f = Fixture::new("a\nb\nc\n");
+    f.feed([
+        ":", "j", " ", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9",
+        "9", "9", "9", "<CR>",
+    ]);
+    assert_eq!(
+        f.text(),
+        "a b c\n",
+        "the huge count clamps to the buffer end (:j joins with spaces)"
+    );
+}
+
+#[test]
+fn expandtab_tab_after_a_leading_tab_pads_one_space() {
+    // vim 9.1 byte-level oracle: `\tfoo` + 'expandtab' ts=4, Tab at EOL
+    // pads ONE space (file bytes `0966 6f6f 200a`) — the padding column
+    // must EXPAND the leading TAB by 'tabstop'. The ts=1 column read gave
+    // four spaces.
+    let mut f = Fixture::new("\tfoo\n");
+    f.vim.options_mut().expandtab = true;
+    f.vim.options_mut().tabstop = 4;
+    f.feed(["A", "<Tab>", "<Esc>"]);
+    assert_eq!(
+        f.text(),
+        "\tfoo \n",
+        "vim 9.1: one space — the TAB counts 4 display cells"
+    );
+}
+
+#[test]
+fn block_gp_parks_after_the_last_pasted_row() {
+    // vim 9.1 PTY oracle (setreg('a', ["x","y"], 'b') + `"agP` on
+    // "aaa/bbb/ccc" → "xaaa/ybbb", then `x` deletes from LINE 2): the
+    // gp/gP cursor is one past the LAST pasted row's end (do_put MBLOCK
+    // PUT_CURSEND). The old incremental capture froze before later
+    // insertions shifted it, parking multi-row gp/gP on the wrong line.
+    let mut f = Fixture::new("aaa\nbbb\nccc\n");
+    f.vim.registers.lock().unwrap().store(
+        'a',
+        "x\ny".to_owned(),
+        vimcore::registers::RegisterKind::Blockwise,
+    );
+    f.feed(["\"", "a", "g", "P", "x"]);
+    assert_eq!(
+        f.text(),
+        "xaaa\nybb\nccc\n",
+        "the cursor sits one past the last pasted row's char (line 2)"
+    );
+}
+
+#[test]
+fn block_gp_merged_rows_land_on_the_last_row() {
+    // no-overflow shape: a 2-row block gP'd on a 3-line buffer merges row 2
+    // into the existing line below; the gP cursor parks AFTER that merged
+    // row's text (PUT_CURSEND). `gp` (AFTER) pastes one column right —
+    // vim 9.1: `"agp` on "aaa/bbb" → "axaa/bybb".
+    let mut f = Fixture::new("aaa\nbbb\nccc\n");
+    f.vim.registers.lock().unwrap().store(
+        'a',
+        "x\ny".to_owned(),
+        vimcore::registers::RegisterKind::Blockwise,
+    );
+    f.feed(["\"", "a", "g", "P"]);
+    assert_eq!(f.text(), "xaaa\nybbb\nccc\n");
+    assert_eq!(
+        f.cursor(),
+        6,
+        "gP parks one past the last pasted char (on the char after 'y')"
+    );
+    let mut f = Fixture::new("aaa\nbbb\nccc\n");
+    f.vim.registers.lock().unwrap().store(
+        'a',
+        "x\ny".to_owned(),
+        vimcore::registers::RegisterKind::Blockwise,
+    );
+    f.feed(["\"", "a", "g", "p"]);
+    assert_eq!(
+        f.text(),
+        "axaa\nbybb\nccc\n",
+        "gp pastes AFTER the cursor column"
+    );
+}
+
+#[test]
+fn word_end_stops_on_a_bare_cr() {
+    // vim 9.1 PTY oracle: `eex` on "ab\rcd" deletes the ^M (0x0d) — the
+    // second `e` lands ON the CR (a punct run of its own, audit B8's rule).
+    // The next_non_blank `is_whitespace` blanket skipped it and `e` sailed
+    // to 'd'.
+    let mut f = Fixture::new("ab\rcd\n");
+    f.feed(["e", "e", "x"]);
+    assert_eq!(
+        f.text(),
+        "abcd\n",
+        "vim 9.1: e stops on the ^M, x deletes it"
+    );
+}
+
+#[test]
+fn tag_object_follows_ignorecase() {
+    // vim matches open/close tag names with `p_ic ? MB_STRICMP : STRCMP`
+    // (search.c) — with 'noignorecase' `<DIV>…</div>` is NOT a pair. The
+    // engine hardcoded ASCII case-insensitivity. (Engine default ic=on.)
+    let mut f = Fixture::new("<DIV>x</div>\n");
+    f.feed([
+        ":", "s", "e", "t", " ", "n", "o", "i", "c", "<CR>", "d", "i", "t",
+    ]);
+    assert_eq!(
+        f.text(),
+        "<DIV>x</div>\n",
+        "noignorecase: mismatched-case tags do not pair (bell, no delete)"
+    );
+    assert!(f.host.bells >= 1, "a failed object is vim's bell");
+    let mut f = Fixture::new("<DIV>x</div>\n");
+    f.feed(["d", "i", "t"]);
+    assert_eq!(
+        f.text(),
+        "<DIV></div>\n",
+        "default ignorecase: dit deletes the inner text"
+    );
+}
+
+#[test]
+fn pipeline_reports_unknown_when_a_declined_key_precedes_a_wait() {
+    // run_pipeline's Wait/Done early return used to report Consumed even
+    // when an EARLIER key of the same walk was declined (insert-mode
+    // printable on the macOS IME path). The host would then swallow the
+    // text for good. Scenario: `imap ab xw` + `imap wq <Esc>`; typing `ab`
+    // expands to [x, w]; `x` is declined (Unknown), then `w` hits the `wq`
+    // prefix and waits — the walk's result must be Unknown, not Consumed.
+    use vimcore::keymap::ModeClass;
+    use vimcore::state::KeyResult;
+    let mut f = Fixture::new("\n");
+    f.vim.keymaps_mut().map_str(ModeClass::Insert, "ab", "xw");
+    f.vim
+        .keymaps_mut()
+        .map_str(ModeClass::Insert, "wq", "<Esc>");
+    f.feed(["i"]);
+    let r = f.feed_raw(Key::parse("a"));
+    assert_eq!(r, KeyResult::Consumed, "the `ab` prefix holds key 1");
+    let r = f.feed_raw(Key::parse("b"));
+    assert_eq!(
+        r,
+        KeyResult::Unknown,
+        "the declined `x` decides the walk's result even though `w` waits"
+    );
 }

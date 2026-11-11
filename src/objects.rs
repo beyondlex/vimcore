@@ -71,6 +71,7 @@ pub fn range(
     offset: usize,
     obj: TextObject,
     count: usize,
+    ignorecase: bool,
 ) -> Option<ObjectRange> {
     match obj {
         TextObject::Word { inner, big } => word_range(buf, offset, inner, big, count),
@@ -80,7 +81,7 @@ pub fn range(
         TextObject::Block { inner, open, close } => {
             block_range(buf, offset, inner, open, close, count)
         }
-        TextObject::Tag { inner } => tag_range(buf, offset, inner),
+        TextObject::Tag { inner } => tag_range(buf, offset, inner, ignorecase),
     }
 }
 
@@ -265,7 +266,6 @@ fn sentence_range(
 
         find_term(sent, word::next_sentence(buf, sent)).min(buf.len())
     };
-    let _ = term_end;
     if !inner {
         // outer (`as`): sentence + TRAILING whitespace, capped at a
         // paragraph-boundary line and the buffer-final newline. When there
@@ -631,7 +631,12 @@ fn block_range(
 /// design: tags can span many lines, so instead of a windowed scan we
 /// collect every `<...>` occurrence once, then match open/close pairs with
 /// a name stack (self-closing `<br/>` never opens).
-fn tag_range(buf: &dyn VimBuffer, offset: usize, inner: bool) -> Option<ObjectRange> {
+fn tag_range(
+    buf: &dyn VimBuffer,
+    offset: usize,
+    inner: bool,
+    ignorecase: bool,
+) -> Option<ObjectRange> {
     let text = buf.slice(0..buf.len());
     let bytes = text.as_bytes();
 
@@ -717,10 +722,16 @@ fn tag_range(buf: &dyn VimBuffer, offset: usize, inner: bool) -> Option<ObjectRa
     for (start, end, name, is_open) in tags {
         if is_open {
             stack.push((start, end, name));
-        } else if let Some(pos) = stack
-            .iter()
-            .rposition(|(_, _, n)| n.eq_ignore_ascii_case(name))
-        {
+        } else if let Some(pos) = stack.iter().rposition(|(_, _, n)| {
+            // vim matches open/close names with `p_ic ? MB_STRICMP :
+            // STRCMP` (search.c) — case sensitivity follows
+            // 'ignorecase', it is not hardcoded
+            if ignorecase {
+                n.eq_ignore_ascii_case(name)
+            } else {
+                *n == name
+            }
+        }) {
             let (open_start, open_end, _) = stack[pos];
             stack.truncate(pos);
             if open_start <= offset && offset < end {

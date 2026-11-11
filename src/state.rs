@@ -409,9 +409,9 @@ pub struct VimState {
     /// Whether every edit re-runs the search highlight scan (default). Huge
     /// file hosts turn this off and refresh on their own schedule.
     hlsearch_live_update: bool,
-    /// Visual-block `I`/`A`/`c`: the rows (insert offsets, descending) that
-    /// receive the typed text when the session exits, and the text typed on
-    /// the cursor row so far.
+    /// Visual-block `I`/`A`/`c`: the rows (insert offsets in ascending row
+    /// order) that receive the typed text when the session exits, and the
+    /// text typed on the cursor row so far.
     block_insert: Option<BlockInsert>,
     /// Pending count-repeat of a plain insert session (see [`InsertRepeat`]).
     insert_repeat: Option<InsertRepeat>,
@@ -503,9 +503,6 @@ pub struct VimState {
     pub keymaps: Keymaps,
     tables: CommandTables,
 
-    /// Replace (`R`) mode: characters the typing overwrote, newest last.
-    /// `None` entries mark text typed PAST the line end (no original to
-    /// restore). Backspace pops this stack and restores, like vim.
     /// Replace-mode undo stack: `(buffer offset, original char)` per typed
     /// char (`None` = appended past the line end). The offset matters: BS
     /// restores ONLY when the top entry IS the position being backspaced —
@@ -527,13 +524,14 @@ pub struct VimState {
     pub(crate) insert_typed_start: Option<usize>,
 
     /// Pre-edit selection bounds of a visual change (`viwc`, visual `d`/`y`/`~`,
-    /// visual-block `I`/`A`/`c`, visual `p`/`r`). vim re-selects the ORIGINAL
+    /// visual-block `I`/`A`/`c`, visual `r`). vim re-selects the ORIGINAL
     /// selection with `gv` after such a change (9.1 probes: `viwcX<Esc>gv`
     /// spans the original byte range; after `vlld` undo brings the selection
     /// back) — the stash is written back (floored onto the post-edit text) in
     /// `exit_insert`/`finish_visual_op`, because the op.s own edit funnels
     /// would otherwise adjust the pair: an inner delete collapses it onto the
-    /// deletion point, leaving `gv` zero-width.
+    /// deletion point, leaving `gv` zero-width. Visual `p`/`P` do NOT stash —
+    /// their `gv` reselects the JUST-PUT text (`finish_visual_put`).
     pending_visual_marks: Option<(usize, usize, VisualKind)>,
 
     /// `$` was pressed inside a BLOCKWISE visual selection (the LineEnd
@@ -805,9 +803,6 @@ impl VimState {
                 s.push_str(kind.indicator());
             }
         }
-        if s.is_empty() {
-            return String::new();
-        }
         s
     }
 
@@ -1000,7 +995,7 @@ impl VimState {
     /// presented through adapters that cannot write: [`RoBuffer`]'s write
     /// primitives refuse and [`RoHost`]'s editing-side hooks are inert. The
     /// main pipeline — and only the main pipeline — runs, so there is no
-    /// second copy of the 6.5k-line key handler to keep in sync; `'modifiable'`
+    /// second copy of the key handler to keep in sync; `'modifiable'`
     /// is forced off for the duration of the call, which is what turns every
     /// editing command into vim's `E21` before it can reach a write.
     ///
@@ -1220,7 +1215,15 @@ impl VimState {
                     if self.pending_keys.is_empty() {
                         self.expanding_mapping = false;
                     }
-                    return KeyResult::Consumed;
+                    // keys declined EARLIER in this walk still decide the
+                    // result — returning Consumed here told the host the
+                    // engine handled everything, and the host-side IME
+                    // interceptor would swallow the declined text for good
+                    return if any_unknown {
+                        KeyResult::Unknown
+                    } else {
+                        KeyResult::Consumed
+                    };
                 }
                 MappingStep::FallThrough => {}
             }
@@ -1822,6 +1825,12 @@ impl VimState {
                                 };
                                 self.begin_edit();
                                 self.edit_replace(ctx, start + fstart..start + fend, &formatted);
+                                // the integer path bumps inside the edit group
+                                // (replace_number) — the float path used to
+                                // skip it, losing the changelist entry, the
+                                // `'. mark, host.changed() and the hlsearch
+                                // republish for float C-a
+                                self.bump(ctx);
                                 self.end_edit(ctx);
                                 self.cursor.offset =
                                     clamp_cursor(ctx.buf, start + fstart + formatted.len() - 1);
@@ -2749,8 +2758,16 @@ impl VimState {
         let le = ctx.buf.line_end(line);
         if le > ls && ctx.buf.slice(ls..le).chars().all(char::is_whitespace) {
             self.begin_edit();
+            // report the REAL byte count: a read-only host rejects the
+            // delete (edit_delete early-outs), and returning the planned
+            // count would rewind the cursor over bytes that never left
+            let gen = self.edit_generation;
             self.edit_delete(ctx, ls..le);
-            le - ls
+            if self.edit_generation == gen {
+                0
+            } else {
+                le - ls
+            }
         } else {
             0
         }
@@ -3883,6 +3900,45 @@ impl VimState {
         self.cursor.offset = clamp_cursor(ctx.buf, self.cursor.offset);
         ctx.host.changed();
     }
+
+    /// nv_put_opt's `was_visual` tail for the char/line visual `p`/`P`.
+    ///
+    /// Two vim truths land here (vim 9.1):
+    /// * `do_put` clears `VIsual_active` unconditionally
+    ///   (register.c:2332) — the paste ends visual mode. (`P` used to skip
+    ///   this and left the engine in a stale selection.)
+    /// * `gv` reselects the JUST-PUT text, not the replaced selection:
+    ///   nv_put_opt writes `b_visual.vi_start/vi_end = b_op_start/b_op_end`
+    ///   (normal.c: "Selecting the just put text seems to be the most
+    ///   useful"; oracle `ylvllpgvx` on "abcdef" → `gv x` leaves "def").
+    ///
+    /// `put_lo`/`put_len` are the paste's own byte span at post-edit
+    /// coordinates. Written straight onto `'<`/`'>` (bypassing
+    /// [`Self::finish_visual_op`]'s pre-edit/adjusted-bounds writes, which
+    /// exist for operators that keep the selection's shape — a put does not).
+    fn finish_visual_put(
+        &mut self,
+        ctx: &mut Ctx,
+        kind: VisualKind,
+        put_lo: usize,
+        put_len: usize,
+    ) {
+        // linewise: normalize onto whole lines (the `'<`/`'>` convention for
+        // line-kind ranges); the paste text already ends in `\n`, so
+        // put_lo + put_len is the following line's start
+        let lo = if matches!(kind, crate::mode::VisualKind::Line) {
+            ctx.buf
+                .line_start(ctx.buf.offset_to_line(put_lo.min(ctx.buf.len())))
+        } else {
+            put_lo
+        };
+        self.marks.last_visual = Some((lo, put_lo + put_len, kind));
+        self.marks.last_visual_cursor = Some(crate::buffer::floor_to_char_boundary(
+            ctx.buf,
+            self.cursor.offset,
+        ));
+        self.finish_visual_op_tail(ctx);
+    }
 }
 
 fn op_keys(op: Operator) -> &'static str {
@@ -4235,6 +4291,11 @@ impl VimState {
                 ops::delete_chars(self, ctx, count, false, register);
                 self.end_edit(ctx);
                 self.bump_if_edited(ctx, gen);
+                // a full no-op (empty line) is vim's bell, like the
+                // trie-routed `x` (which is the same delete)
+                if self.edit_generation == gen {
+                    self.note_bell(ctx);
+                }
                 // commit like the trie-routed `x`: without it the Del is not
                 // `.`-repeatable and its recorded key lingers in the pending
                 // recording, baking into the NEXT change's replay record
@@ -5195,6 +5256,18 @@ impl VimState {
         true
     }
 
+    /// The shared body of `p`/`P`/`gp`/`gP` — the four command arms differed
+    /// only in the (below, leave_after) pair handed to the put machinery.
+    fn run_put(&mut self, ctx: &mut Ctx, below: bool, leave_after: bool) {
+        let count = self.take_total_count();
+        let register = self.register.unwrap_or(crate::registers::UNNAMED);
+        let gen = self.edit_generation;
+        self.begin_edit();
+        crate::ops::put_ex(self, ctx, register, count, below, leave_after);
+        self.end_edit(ctx);
+        self.bump_if_edited(ctx, gen);
+    }
+
     /// Execute a resolved Normal-mode command (the `CmdKind::Normal` arms of
     /// the command table). Conventions across the arms:
     /// * `take_total_count` collapses `[3]d[d]`-style prefix counts into the
@@ -5351,15 +5424,7 @@ impl VimState {
                 }
             }
             // p: put after the cursor / below the current line
-            NormalCmd::PutAfter => {
-                let count = self.take_total_count();
-                let register = self.register.unwrap_or(crate::registers::UNNAMED);
-                let gen = self.edit_generation;
-                self.begin_edit();
-                ops::put(self, ctx, register, count, true);
-                self.end_edit(ctx);
-                self.bump_if_edited(ctx, gen);
-            }
+            NormalCmd::PutAfter => self.run_put(ctx, true, false),
             // ]p / [p: linewise paste with the indent ADJUSTED to the
             // current line (`:h ]p` — audit M1; the old miss degraded to a
             // plain `p` that kept the register's original indent)
@@ -5469,35 +5534,11 @@ impl VimState {
                 }
             }
             // gp: paste after, cursor just past the new text (audit G6)
-            NormalCmd::PutAfterGp => {
-                let count = self.take_total_count();
-                let register = self.register.unwrap_or(crate::registers::UNNAMED);
-                let gen = self.edit_generation;
-                self.begin_edit();
-                crate::ops::put_ex(self, ctx, register, count, true, true);
-                self.end_edit(ctx);
-                self.bump_if_edited(ctx, gen);
-            }
+            NormalCmd::PutAfterGp => self.run_put(ctx, true, true),
             // gP: paste before, cursor just past the new text
-            NormalCmd::PutBeforeGp => {
-                let count = self.take_total_count();
-                let register = self.register.unwrap_or(crate::registers::UNNAMED);
-                let gen = self.edit_generation;
-                self.begin_edit();
-                crate::ops::put_ex(self, ctx, register, count, false, true);
-                self.end_edit(ctx);
-                self.bump_if_edited(ctx, gen);
-            }
+            NormalCmd::PutBeforeGp => self.run_put(ctx, false, true),
             // P: put before the cursor / above the current line
-            NormalCmd::PutBefore => {
-                let count = self.take_total_count();
-                let register = self.register.unwrap_or(crate::registers::UNNAMED);
-                let gen = self.edit_generation;
-                self.begin_edit();
-                ops::put(self, ctx, register, count, false);
-                self.end_edit(ctx);
-                self.bump_if_edited(ctx, gen);
-            }
+            NormalCmd::PutBefore => self.run_put(ctx, false, false),
             // J: join with separator logic (space unless line ends in
             // whitespace or next starts with `)`)
             NormalCmd::Join => {
@@ -5758,7 +5799,6 @@ impl VimState {
                     };
                 }
                 self.marks.active_visual = Some((range.start, range.end));
-                eprintln!("DBG gn scroll cursor={}", self.cursor.offset);
                 ctx.host
                     .scroll_to_line(ctx.buf.offset_to_line(self.cursor.offset));
                 ctx.host.changed();
@@ -6001,6 +6041,7 @@ impl VimState {
                             ctx,
                             below_first + j,
                             block.col_lo,
+                            self.options.tabstop.max(1),
                             rows[block.rows.len() + j],
                         );
                     }
@@ -6182,7 +6223,30 @@ impl VimState {
                         _ => lo,
                     }
                 };
-                self.exit_visual(ctx);
+                // Resolve the selection BY HAND instead of `exit_visual`:
+                // exit_visual ends with discard_change_record, which would
+                // wipe the pipeline's recording of the visual keys — and
+                // vim's `.` replays [v…, I/A, text, Esc] WHOLESALE (PTY
+                // oracle: `viwIhi<Esc>w.` → "hione hitwo three", `VjI-<Esc>j.`
+                // re-inserts the dash on the next line; the same audit-D11
+                // model the block-mode I/A path already implements). Marks +
+                // live-range drop mirror exit_visual; the mode switch to
+                // Insert happens in start_insert below.
+                if let Some((blo, bhi, bkind)) = self.clamped_visual_bounds(ctx.buf) {
+                    let end = if matches!(bkind, crate::mode::VisualKind::Line) {
+                        let last = ctx.buf.offset_to_line(bhi);
+                        ctx.buf.line_range(last).end
+                    } else {
+                        ctx.buf.next_char_offset(bhi).unwrap_or(bhi)
+                    };
+                    self.marks.last_visual = Some((blo, end, bkind));
+                    self.marks.last_visual_cursor = Some(self.cursor.offset);
+                }
+                self.visual_anchor = None;
+                self.marks.active_visual = None;
+                self.block_dollar = false;
+                self.block_cursor_col = None;
+                self.block_anchor_vcol = None;
                 self.cursor.offset = pos;
                 self.cursor.desired_col = None;
                 // the position is already exact — plain Insert (an
@@ -6207,6 +6271,10 @@ impl VimState {
                 let Some(span) = ops::span_from_visual(self, ctx.buf) else {
                     return;
                 };
+                let kind = match self.mode {
+                    Mode::Visual { kind } => kind,
+                    _ => crate::mode::VisualKind::Char,
+                };
                 let Some(stashed) = self.regs().get_for_paste(register, ctx.host) else {
                     self.note_bell(ctx);
                     return;
@@ -6218,7 +6286,7 @@ impl VimState {
                 self.register = Some('_');
                 ops::delete_span(self, ctx, &span, Some('_'));
                 self.register = saved_register;
-                {
+                let (put_lo, put_len) = {
                     let data = stashed;
                     let repeated = crate::registers::clamped_repeat(
                         &data.text,
@@ -6233,6 +6301,7 @@ impl VimState {
                         let at = ctx.buf.line_start(ctx.buf.offset_to_line(span.start));
                         self.edit_insert(ctx, at, &text);
                         self.cursor.offset = ctx.buf.first_non_blank(ctx.buf.offset_to_line(at));
+                        (at, text.len())
                     } else {
                         let at = span.start.min(ctx.buf.len());
                         self.edit_insert(ctx, at, &repeated);
@@ -6246,12 +6315,15 @@ impl VimState {
                         } else {
                             crate::buffer::prev_grapheme_offset(ctx.buf, end).unwrap_or(at)
                         };
+                        (at, repeated.len())
                     }
-                }
+                };
                 self.end_edit(ctx);
                 self.bump(ctx);
-                self.reset_pending();
                 self.cursor.desired_col = None;
+                // visual ends, and `gv` reselects the pasted text (vim 9.1 —
+                // see finish_visual_put); `P` used to leave Visual active
+                self.finish_visual_put(ctx, kind, put_lo, put_len);
             }
             VisualCmd::PutReplace => {
                 if matches!(
@@ -6267,13 +6339,10 @@ impl VimState {
                 let Some(span) = ops::span_from_visual(self, ctx.buf) else {
                     return;
                 };
-                // PRE-edit bounds for `gv` (see `pending_visual_marks`)
                 let kind = match self.mode {
                     Mode::Visual { kind } => kind,
                     _ => crate::mode::VisualKind::Char,
                 };
-                self.pending_visual_marks = Some((span.start, span.end, kind));
-                self.pending_visual_cursor = Some(self.cursor.offset);
                 // an unset register: vim reports E353 and leaves the
                 // selection INTACT — delete-then-nothing would lose it
                 let Some(stashed) = self.regs().get_for_paste(register, ctx.host) else {
@@ -6286,73 +6355,75 @@ impl VimState {
                 // Passing the paste register here used to overwrite it.
                 self.begin_edit();
                 ops::delete_span(self, ctx, &span, None);
-                {
-                    // visual `p` with a count repeats the register; the byte
-                    // ceiling keeps `99999999p` from allocating register × count
-                    let data = stashed;
-                    let repeated = crate::registers::clamped_repeat(
-                        &data.text,
-                        self.take_total_count().max(1),
-                    );
-                    if data.kind == crate::registers::RegisterKind::Linewise {
-                        let text = if repeated.ends_with('\n') {
-                            repeated
-                        } else {
-                            format!("{repeated}\n")
-                        };
-                        // A LINEWISE selection pastes at the start of the line
-                        // where the selection began — NOT at the post-delete
-                        // cursor: delete_span parks it on the surviving line's
-                        // first non-blank, and inserting there shreds that line
-                        // (vim 9.1 probe: `Vp` with "XY" over ['abc'] when
-                        // ' ghi' survives → ['XY', ' ghi', …], indent intact).
-                        // span_from_visual clamps a Line-kind span.start to its
-                        // line start; the murky charwise-selection case keeps
-                        // the cursor anchor (documented divergence).
-                        let at = if span.linewise {
-                            span.start.min(ctx.buf.len())
-                        } else {
-                            self.cursor.offset
-                        };
-                        self.edit_insert(ctx, at, &text);
-                        self.cursor.offset = ctx.buf.first_non_blank(ctx.buf.offset_to_line(at));
-                    } else if span.linewise {
-                        // a CHARWISE register replacing a LINEWISE
-                        // selection: the text becomes the line(s)
-                        // themselves (vim: "aaa" over line 2 → one "aaa"
-                        // line, ccc intact — audit G5; the old raw insert
-                        // glued the following line onto the pasted text)
-                        let at = span.start.min(ctx.buf.len());
-                        self.edit_insert(ctx, at, &format!("{repeated}\n"));
-                        self.cursor.offset = ctx.buf.first_non_blank(ctx.buf.offset_to_line(at));
+                // visual `p` with a count repeats the register; the byte
+                // ceiling keeps `99999999p` from allocating register × count
+                let data = stashed;
+                let repeated =
+                    crate::registers::clamped_repeat(&data.text, self.take_total_count().max(1));
+                let (put_lo, put_len) = if data.kind == crate::registers::RegisterKind::Linewise {
+                    let text = if repeated.ends_with('\n') {
+                        repeated
                     } else {
-                        // The insert position takes the delete region's true
-                        // start, not cursor.offset: delete_span parks the
-                        // cursor via clamp_cursor, and clamp has "parking"
-                        // semantics (an offset at the line end is pulled back
-                        // onto the last char) — when span.start sits exactly at
-                        // the line end (selection hugging EOL, e.g. v$) the
-                        // paste would land BEFORE the EOL char, leaving that
-                        // char after the pasted text instead
-                        let at = span.start.min(ctx.buf.len());
-                        self.edit_insert(ctx, at, &repeated);
-                        // cursor on the last pasted GRAPHEME start — byte - 1
-                        // sits inside a multi-byte character, prev_char_offset
-                        // sits on a trailing combining mark. A MULTILINE
-                        // charwise paste instead parks on the FIRST pasted
-                        // character (do_put MCHAR multi-line arm — vim 9.1
-                        // `Gviwp` lands on (3,1) = byte 4).
-                        let end = at + repeated.len();
-                        self.cursor.offset = if repeated.contains('\n') {
-                            crate::buffer::clamp_cursor(ctx.buf, at)
-                        } else {
-                            crate::buffer::prev_grapheme_offset(ctx.buf, end).unwrap_or(at)
-                        };
-                    }
-                }
+                        format!("{repeated}\n")
+                    };
+                    // A LINEWISE selection pastes at the start of the line
+                    // where the selection began — NOT at the post-delete
+                    // cursor: delete_span parks it on the surviving line's
+                    // first non-blank, and inserting there shreds that line
+                    // (vim 9.1 probe: `Vp` with "XY" over ['abc'] when
+                    // ' ghi' survives → ['XY', ' ghi', …], indent intact).
+                    // span_from_visual clamps a Line-kind span.start to its
+                    // line start; the murky charwise-selection case keeps
+                    // the cursor anchor (documented divergence).
+                    let at = if span.linewise {
+                        span.start.min(ctx.buf.len())
+                    } else {
+                        self.cursor.offset
+                    };
+                    self.edit_insert(ctx, at, &text);
+                    self.cursor.offset = ctx.buf.first_non_blank(ctx.buf.offset_to_line(at));
+                    (at, text.len())
+                } else if span.linewise {
+                    // a CHARWISE register replacing a LINEWISE
+                    // selection: the text becomes the line(s)
+                    // themselves (vim: "aaa" over line 2 → one "aaa"
+                    // line, ccc intact — audit G5; the old raw insert
+                    // glued the following line onto the pasted text)
+                    let text = format!("{repeated}\n");
+                    let at = span.start.min(ctx.buf.len());
+                    self.edit_insert(ctx, at, &text);
+                    self.cursor.offset = ctx.buf.first_non_blank(ctx.buf.offset_to_line(at));
+                    (at, text.len())
+                } else {
+                    // The insert position takes the delete region's true
+                    // start, not cursor.offset: delete_span parks the
+                    // cursor via clamp_cursor, and clamp has "parking"
+                    // semantics (an offset at the line end is pulled back
+                    // onto the last char) — when span.start sits exactly at
+                    // the line end (selection hugging EOL, e.g. v$) the
+                    // paste would land BEFORE the EOL char, leaving that
+                    // char after the pasted text instead
+                    let at = span.start.min(ctx.buf.len());
+                    self.edit_insert(ctx, at, &repeated);
+                    // cursor on the last pasted GRAPHEME start — byte - 1
+                    // sits inside a multi-byte character, prev_char_offset
+                    // sits on a trailing combining mark. A MULTILINE
+                    // charwise paste instead parks on the FIRST pasted
+                    // character (do_put MCHAR multi-line arm — vim 9.1
+                    // `Gviwp` lands on (3,1) = byte 4).
+                    let end = at + repeated.len();
+                    self.cursor.offset = if repeated.contains('\n') {
+                        crate::buffer::clamp_cursor(ctx.buf, at)
+                    } else {
+                        crate::buffer::prev_grapheme_offset(ctx.buf, end).unwrap_or(at)
+                    };
+                    (at, repeated.len())
+                };
                 self.end_edit(ctx);
                 self.bump(ctx);
-                self.finish_visual_op(ctx);
+                // nv_put_opt rewrites `gv` to the just-put text and do_put
+                // ends visual mode — see finish_visual_put
+                self.finish_visual_put(ctx, kind, put_lo, put_len);
             }
             // `g C-a`: sequential increment — line i gets +count+i (oracle:
             // three `1`s → 2/3/4 at count 1; audit K1)
@@ -6400,7 +6471,6 @@ impl VimState {
                     // MULTIPLIES per row (the old `base + i` ignored the
                     // count for i > 0)
                     let delta = base * (i as i64 + 1);
-                    eprintln!("DBG loop line={} delta={}", line, delta);
                     if let Some((first_line, row_count, col_lo, col_hi)) = block_window {
                         // block g C-a: only the rows the block covers, and
                         // only numbers whose digits lie inside the column

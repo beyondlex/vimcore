@@ -8,6 +8,38 @@ release.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers match `Cargo.toml`.
 
+## [Unreleased]
+
+### Changed
+
+- **`objects::range` takes an `ignorecase: bool`** — tag objects (`it`/`at`) follow
+  `'ignorecase'` like vim (`p_ic ? MB_STRICMP : STRCMP`), instead of hardcoded
+  ASCII case-insensitivity. Pass `vim.options.ignorecase` from the caller.
+
+### Behavior (2026-11 review pass; oracle-evidenced, pinned in `tests/review_regressions.rs`)
+
+- visual `P` exits visual mode like `p` (do_put clears `VIsual_active`), and after a
+  visual put `gv` reselects the JUST-PUT text (`nv_put_opt`'s `b_visual` rewrite) —
+  the engine used to keep a stale selection and reselect the replaced span.
+- v/V `I`/`A` keep the `.` replay recording (vim replays `[v…, I/A, text, Esc]`
+  wholesale), matching the block-mode model (audit D11).
+- `:pu` register arguments parse per CHAR (no panic on `:pu 你好`), reject trailing
+  junk with E488 (`:pu 3x`), and `:{range}put` anchors on the range, not the cursor
+  (`:10pu` pastes after line 10 even when the cursor sits above it).
+- `:s!x!y!` treats `!` as the delimiter in the `|` bar-splitting reader too, matching
+  the substitute dispatcher (oracle: "xaxax" → "yaxax").
+- `:j` saturates an overflow count like `:d`/`:y`; `:regi`/`:regis`… prefixes accepted;
+  a search address's trailing escaped delimiter (`:/foo\/`) stays in the pattern.
+- Blackhole deletes (`"_d%`) write NO registers — not even the use_reg_one numbered
+  ring shift (ops.c:853).
+- 'expandtab' `<Tab>` padding expands leading TABs by `'tabstop'`; blockwise put
+  (`p`/`P`/`gp`/`gP`) and the block `gv` math expand TABs by `'tabstop'` like the
+  visual path; blockwise `gp`/`gP` park one past the LAST pasted row (PUT_CURSEND);
+  `e` stops on a bare CR (audit B8's classification, honored in `next_non_blank`);
+  `<Del>` on an empty line beeps like `x`; float `C-a` records the changelist.
+- `run_pipeline` reports `Unknown` when a declined key precedes a mapping Wait — the
+  host-side IME interceptor no longer risks swallowing the declined text.
+
 ## [0.5.0] - 2026-10-26
 
 ### Added

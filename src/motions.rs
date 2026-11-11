@@ -812,78 +812,113 @@ impl Motion {
                 // closed form here is the observable contract.)
                 let open = if ch == '{' { '}' } else { '{' };
                 let here = vim.cursor.offset;
-                // one walk over the buffer, keeping braces strictly
-                // after (forward) / strictly before (backward) the
-                // cursor, in scan order (backward = reverse)
-                let mut braces: Vec<usize> = Vec::new();
-                let mut o = 0usize;
-                while o < buf.len() {
-                    if let Some(c) = buf.char_at(o) {
-                        if (c == '{' || c == '}')
-                            && ((backward && o < here) || (!backward && o > here))
-                        {
-                            braces.push(o);
+                // Braces arrive lazily in SCAN order — ascending offsets
+                // strictly after the cursor (forward), or descending offsets
+                // strictly before it (backward) — so the walk stops at the
+                // answer instead of materializing a whole-buffer Vec on
+                // every keystroke. Every rule below consumes the same
+                // sequence the old collected Vec produced.
+                let mut scan = here;
+                macro_rules! next_brace {
+                    () => {{
+                        let mut hit = None;
+                        let mut o = scan;
+                        loop {
+                            let stepped = if backward {
+                                buf.prev_char_offset(o)
+                            } else {
+                                buf.next_char_offset(o)
+                            };
+                            let Some(n) = stepped else { break };
+                            o = n;
+                            match buf.char_at(o) {
+                                Some('{') | Some('}') => {
+                                    hit = Some(o);
+                                    break;
+                                }
+                                Some(_) => continue,
+                                None => break,
+                            }
                         }
-                        o += c.len_utf8();
-                    } else {
-                        break;
-                    }
-                }
-                if backward {
-                    braces.reverse();
+                        if let Some(o) = hit {
+                            scan = o;
+                        }
+                        hit
+                    }};
                 }
                 let mut found: Option<usize> = None;
-                if !method {
-                    // sections: column-1 braces only, in line order
-                    let ls_only: Vec<usize> = braces
-                        .iter()
-                        .copied()
-                        .filter(|o| {
-                            buf.char_at(*o) == Some(ch)
-                                && buf.line_start(buf.offset_to_line(*o)) == *o
-                        })
-                        .collect();
-                    found = ls_only.get(want - 1).copied();
-                } else if ch == open {
-                    // ]m / [m: the [count]-th brace, any kind
-                    found = braces.get(want - 1).copied();
+                if !method || ch == open {
+                    // sections: the want-th COLUMN-1 `ch` in scan order;
+                    // ]m / [m: the want-th brace, any kind. Both count
+                    // matches from the cursor outward — pull until seen.
+                    let mut seen = 0usize;
+                    while let Some(o) = next_brace!() {
+                        let is_match = if !method {
+                            buf.char_at(o) == Some(ch) && buf.line_start(buf.offset_to_line(o)) == o
+                        } else {
+                            // ]m / [m: any brace matches
+                            true
+                        };
+                        if is_match {
+                            seen += 1;
+                            if seen == want {
+                                found = Some(o);
+                                break;
+                            }
+                        }
+                    }
                 } else {
                     // ]M / [M: first brace; an opener whose match exists
-                    // with braces beyond the match lands the MATCH
-                    let mut idx = 0usize;
+                    // with braces beyond the match lands the MATCH. A brace
+                    // pulled ONLY for the "more braces follow" probe is
+                    // pushed back — the audited rule leaves it as the next
+                    // round's candidate.
+                    let mut lookahead: Option<usize> = None;
                     for _ in 0..want {
-                        let Some(b1) = braces.get(idx).copied() else {
-                            break;
+                        let b1 = match lookahead.take() {
+                            Some(l) => Some(l),
+                            None => next_brace!(),
                         };
+                        let Some(b1) = b1 else { break };
                         if buf.char_at(b1) == Some(ch) {
                             // the flavor's own kind: land it
                             found = Some(b1);
-                            idx += 1;
                         } else {
-                            // the other kind: nesting-match from b1
+                            // the other kind: nesting-match from b1, walked
+                            // in the same scan order
                             let mut depth = 1usize;
                             let mut m: Option<usize> = None;
-                            for (j, o) in braces.iter().enumerate().skip(idx + 1) {
-                                let c = buf.char_at(*o);
-                                let is_open = c == Some(open);
+                            while let Some(o) = next_brace!() {
+                                let is_open = buf.char_at(o) == Some(open);
                                 depth = if is_open { depth + 1 } else { depth - 1 };
                                 if depth == 0 {
-                                    m = Some(*o);
-                                    idx = j + 1;
+                                    m = Some(o);
                                     break;
                                 }
                             }
                             match m {
-                                Some(m_pos) if braces[idx..].iter().any(|o| *o > m_pos) => {
+                                // forward only: the BACKWARD stream has every
+                                // remaining brace BELOW the match, so the
+                                // "more braces follow" guard never fires —
+                                // same shape the collected-Vec form produced
+                                Some(m_pos)
+                                    if !backward && {
+                                        lookahead = next_brace!();
+                                        lookahead.is_some()
+                                    } =>
+                                {
                                     // the method closes AND more braces
                                     // follow: land the method's end
                                     found = Some(m_pos);
                                 }
                                 _ => {
                                     // unterminated method (or nothing past
-                                    // its end): land the opener/closer b1
+                                    // its end): land the opener/closer b1.
+                                    // The probe brace, if one was pulled,
+                                    // is consumed with the round (the old
+                                    // `idx += 1` skipped it too).
+                                    lookahead = None;
                                     found = Some(b1);
-                                    idx += 1;
                                 }
                             }
                         }

@@ -421,7 +421,13 @@ pub fn object_span_count(
     // whole count up front and never re-scans from the span's end. A run that
     // does not exist fails the object — `y3aw` on two words is vim's bell.
     if let objects::TextObject::Word { .. } = object {
-        let range = objects::range(buf, vim.cursor.offset, object, count)?;
+        let range = objects::range(
+            buf,
+            vim.cursor.offset,
+            object,
+            count,
+            vim.options.ignorecase,
+        )?;
         let mut span = span_from_object(range);
         if vim.op == Some(Operator::Delete) && !matches!(vim.mode, Mode::Visual { .. }) {
             promote_blank_residue_delete(buf, &mut span);
@@ -434,7 +440,13 @@ pub fn object_span_count(
     // block forward search, the sentence boundary walk — get the whole count
     // up front. Kinds without internal counting ignore it and are repeated by
     // the climb below.
-    let mut range = objects::range(buf, vim.cursor.offset, object, count)?;
+    let mut range = objects::range(
+        buf,
+        vim.cursor.offset,
+        object,
+        count,
+        vim.options.ignorecase,
+    )?;
     // a count repeats the object by RE-SCANNING from the span's end (vim
     // 9.1: `v2i"` both quoted strings, `v2i(` climbs to the enclosing block,
     // `v2ap` the next paragraph — all fall out of scan-from-end).
@@ -470,7 +482,7 @@ pub fn object_span_count(
                 probe += close.len_utf8();
             }
         }
-        match objects::range(buf, probe, object, 1) {
+        match objects::range(buf, probe, object, 1, vim.options.ignorecase) {
             Some(next) if next.end > range.end || next.start < range.start => {
                 range.start = range.start.min(next.start);
                 range.end = range.end.max(next.end);
@@ -651,6 +663,18 @@ pub fn span_from_visual_block(
     }
     let first_line = buf.offset_to_line(anchor.min(cursor));
     let last_line = buf.offset_to_line(anchor.max(cursor));
+    let ts = vim.options.tabstop.max(1);
+    // the anchor edge's virtual column, clamped to ITS OWN row's exclusive
+    // width — shared by the `$` and the plain arm below (the left edge is
+    // the same in both)
+    let a_col = vim
+        .block_anchor_vcol
+        .unwrap_or_else(|| crate::buffer::display_column_with(buf, anchor, ts))
+        .min(crate::buffer::display_column_with(
+            buf,
+            buf.line_end(buf.offset_to_line(anchor)),
+            ts,
+        ));
     // `$` in blockwise visual (`:h v_$`): the block extends to the end of
     // EVERY selected line. The LEFT edge, however, stays at the ANCHOR
     // column — 9.1 oracle: a block anchored at col 3, then `j$d` on
@@ -659,16 +683,6 @@ pub fn span_from_visual_block(
     // col 0..content end" model only held when the anchor sat in column 1.
     // Tracked on the engine by `VimState::block_dollar`, armed by LineEnd.
     if vim.block_dollar {
-        let a_row = buf.offset_to_line(anchor);
-        let ts = vim.options.tabstop.max(1);
-        let a_col = vim
-            .block_anchor_vcol
-            .unwrap_or_else(|| crate::buffer::display_column_with(buf, anchor, ts))
-            .min(crate::buffer::display_column_with(
-                buf,
-                buf.line_end(a_row),
-                ts,
-            ));
         let col_lo = a_col;
         let rows = (first_line..=last_line)
             .map(|line| block_row_range(buf, line, col_lo, usize::MAX, vim.options.tabstop))
@@ -688,18 +702,9 @@ pub fn span_from_visual_block(
     // Each edge is clamped to ITS OWN ROW's exclusive width at read time:
     // the curswant survives short rows (audit C2 — vim's j over an empty
     // line shows a zero-width rectangle there and restores the full width
-    // on the way back)
-    let a_row = buf.offset_to_line(anchor);
+    // on the way back). The anchor edge was computed above (shared with the
+    // `$` arm).
     let c_row = buf.offset_to_line(cursor);
-    let ts = vim.options.tabstop.max(1);
-    let a_col = vim
-        .block_anchor_vcol
-        .unwrap_or_else(|| crate::buffer::display_column_with(buf, anchor, ts))
-        .min(crate::buffer::display_column_with(
-            buf,
-            buf.line_end(a_row),
-            ts,
-        ));
     let c_col = vim
         .block_cursor_col
         .unwrap_or_else(|| crate::buffer::display_column_with(buf, cursor, ts))
@@ -1482,11 +1487,12 @@ pub fn put_ex(
     vim.cursor.desired_col = None;
 }
 
-/// The paste-side guard of [`crate::registers::clamped_repeat`]: how many
-/// repeats of `per`-byte text stay under the paste byte ceiling.
+/// How many repeats of `per`-byte text stay under the paste byte ceiling —
+/// the count half of [`crate::registers::clamped_repeat`]. Same constant,
+/// on purpose: the two clamps MUST agree or the register-side and the
+/// paste-side would cap the volume differently.
 pub(crate) fn clamped_repeat_count(per: usize, count: usize) -> usize {
-    const MAX_PASTE_BYTES: usize = 16 * 1024 * 1024;
-    count.min((MAX_PASTE_BYTES / per.max(1)).max(1))
+    count.min((crate::registers::MAX_PASTE_BYTES / per.max(1)).max(1))
 }
 
 /// Blockwise `p`/`P` from a block register (normal mode). Semantics probed
@@ -1514,7 +1520,12 @@ fn put_blockwise(
     // trailing `\n` ("cde\n" = rows ["cde", ""]) — trimming it dropped the
     // row on paste (round15; reachable through the host block API)
     let rows: Vec<String> = text.split('\n').map(|row| row.repeat(count)).collect();
-    let cur_col = crate::buffer::display_column(ctx.buf, vim.cursor.offset);
+    // do_put's MBLOCK arm reads getvcol — display columns with TABS expanded
+    // by 'tabstop'. The ts=1 reads here disagreed with the block VISUAL path
+    // (which always expands) whenever the target line held a TAB: the block
+    // landed one column off its selection rectangle
+    let ts = vim.options.tabstop.max(1);
+    let cur_col = crate::buffer::display_column_with(ctx.buf, vim.cursor.offset, ts);
     let col = if after { cur_col + 1 } else { cur_col };
 
     let line = ctx.buf.offset_to_line(vim.cursor.offset);
@@ -1522,8 +1533,6 @@ fn put_blockwise(
     // rows 2..: bottom-up over the lines below the cursor line, then the
     // overflow (targets past the buffer end) appends at the tail in order
     let merged = (rows.len() - 1).min(line_count.saturating_sub(line + 1));
-    // the exclusive end of the LAST pasted row (for the gp/gP cursor)
-    let mut last_end = 0usize;
     let has_overflow = rows.len() > merged + 1;
     if has_overflow {
         let indent = " ".repeat(col);
@@ -1538,15 +1547,9 @@ fn put_blockwise(
         // the same `\n` prefix — line_end == len there)
         let at = ctx.buf.line_end(line_count - 1);
         vim.edit_insert(ctx, at, &extra);
-        last_end = at + extra.len();
     }
     for i in (0..merged).rev() {
-        let end = insert_block_row_at_column(vim, ctx, line + 1 + i, col, &rows[i + 1]);
-        // rows[merged] is the LAST merged row (i == merged-1); the overflow
-        // rows (if any) are below it, so keep the tail end in that case
-        if !has_overflow && i + 1 == merged {
-            last_end = end;
-        }
+        insert_block_row_at_column(vim, ctx, line + 1 + i, col, ts, &rows[i + 1]);
     }
     // first row: byte boundary at display column `col` on the cursor line;
     // short lines get padded with spaces up to the column first
@@ -1556,7 +1559,7 @@ fn put_blockwise(
     let mut covered = 0usize;
     while covered < col && at < line_end {
         let Some(c) = ctx.buf.char_at(at) else { break };
-        covered += crate::buffer::char_display_width(c);
+        covered += crate::buffer::char_display_width_at(c, covered, ts);
         at += c.len_utf8();
     }
     let pad = col.saturating_sub(covered);
@@ -1565,9 +1568,22 @@ fn put_blockwise(
         at += pad;
     }
     vim.edit_insert(ctx, at, &rows[0]);
-    if merged == 0 {
-        last_end = at + rows[0].len();
-    }
+    // gp/gP park one past the LAST pasted char (do_put MBLOCK PUT_CURSEND).
+    // Read from the FINAL geometry: the old incremental capture froze before
+    // the later (higher-line) insertions shifted it — the overflow tail was
+    // overwritten by the `merged == 0` first-row arm, and a merged tail
+    // lagged behind every row inserted after its capture, parking multi-row
+    // `gp` on the wrong line
+    let last_end = if has_overflow {
+        // the overflow rows are the buffer's new tail lines
+        ctx.buf.line_end(line_count + (rows.len() - merged - 1) - 1)
+    } else if merged == 0 {
+        at + rows[0].len()
+    } else {
+        // the last merged row starts at display column `col` on its line
+        let start = crate::buffer::offset_for_display_column_with(ctx.buf, line + merged, col, ts);
+        start + rows[merged].len()
+    };
     // block cursor on the first pasted char (vim 9.1: `p` of a 2-row block
     // leaves the cursor at the insert column of the cursor line); `gp`/`gP`
     // park it one past the LAST pasted char (do_put MBLOCK PUT_CURSEND)
@@ -1584,22 +1600,24 @@ fn put_blockwise(
 /// merge: "cccc" + row at col 1 → "c<row>ccc"; a 2-char line at col 3 pads
 /// to "bb " before the row). Shared by the normal-mode put (`put_blockwise`)
 /// and the visual-block put's overflow rows. Returns the exclusive end
-/// offset of the inserted text.
+/// offset of the inserted text. Display columns expand TABs by `ts` — the
+/// callers' column math must use the same expansion.
 pub(crate) fn insert_block_row_at_column(
     vim: &mut VimState,
     ctx: &mut Ctx,
     target: usize,
     col: usize,
+    ts: usize,
     row: &str,
 ) -> usize {
     let le = ctx.buf.line_end(target);
-    let width = crate::buffer::display_column(ctx.buf, le);
+    let width = crate::buffer::display_column_with(ctx.buf, le, ts);
     // col == width is an APPEND (byte point = line end), not the clamped
     // "last char" landing offset_for_display_column gives — `X` + row at
     // col 1 must make "X<row>", not "<row>X"
     let (at, pad) = if col < width {
         (
-            crate::buffer::offset_for_display_column(ctx.buf, target, col),
+            crate::buffer::offset_for_display_column_with(ctx.buf, target, col, ts),
             0,
         )
     } else {

@@ -57,6 +57,17 @@ const SORT_SPELLINGS: &[&str] = &["sor", "sort"];
 const PUT_SPELLINGS: &[&str] = &["put", "pu"];
 const RETAB_SPELLINGS: &[&str] = &["retab", "reta"];
 const DELMARKS_SPELLINGS: &[&str] = &["delmarks", "delmark", "delm"];
+/// `:reg` through the full `:registers` — the unambiguous prefixes of
+/// `registers` (`re` belongs to `:read`; oracle: vim accepts `:regi`)
+const REGISTER_SPELLINGS: &[&str] = &[
+    "registers",
+    "register",
+    "registe",
+    "regist",
+    "regis",
+    "regi",
+    "reg",
+];
 /// `s` and every unambiguous prefix of `substitute` — shared by the dispatch
 /// and by [`VimState::ex_command_is_edit`] (both must agree on what counts as
 /// a substitute).
@@ -1227,13 +1238,6 @@ impl VimState {
 
     // ---- `:` Ex commands ---------------------------------------------------
 
-    /// Execute a `:` command line. Supported in v1: `:noh[lsearch]`,
-    /// `:set` (booleans, `no`/`!`/`name?` forms, `name=value` numerics, bare
-    /// listing), `:[%]s/pat/rep/[g]`, `:[range]d[elete]`, `:[range]y[ank]`,
-    /// `:[range]sor[t]`, `:[range]j[oin]`, `:reg[isters]`, `:marks`,
-    /// `:w`, `:q`/`:q!`, `:wq`/`:x`, `:bn[ext]`/`:bp[revious]`, and
-    /// IdeaVim's `:action <id>` bridge. Unknown commands get E492 and return
-    /// to normal mode (mode is already Normal here).
     /// Run one Ex command line. Depth-gated wrapper around
     /// [`VimState::execute_ex_inner`].
     ///
@@ -1527,16 +1531,20 @@ impl VimState {
             }
             // :reg[isters] — one status line per populated register;
             // `:reg x y` lists ONLY the named registers (audit E11 — the
-            // old exact-match arm E492'd on any argument)
-            line if line == "reg" || line == "registers" => {
+            // old exact-match arm E492'd on any argument). Every unambiguous
+            // prefix is accepted like the other spelling tables (`:regi`,
+            // `:regs` — vim's abbreviation rule).
+            line if REGISTER_SPELLINGS.contains(&line) => {
                 ctx.host.status_message("Type Name Content");
                 for (name, reg) in self.regs().items() {
                     ctx.host.status_message(&Self::register_line(name, &reg));
                 }
                 return;
             }
-            line if line.strip_prefix("reg ").is_some()
-                || line.strip_prefix("registers ").is_some() =>
+            line if REGISTER_SPELLINGS.iter().any(|cmd| {
+                line.strip_prefix(cmd)
+                    .is_some_and(|rest| rest.starts_with(' '))
+            }) =>
             {
                 ctx.host.status_message("Type Name Content");
                 let names = line.split_once(' ').unwrap().1;
@@ -1689,7 +1697,7 @@ impl VimState {
         }
         // :@{reg} — execute a register's content as Ex command lines
         if let Some(rest) = line.strip_prefix('@') {
-            self.ex_at(ctx, raw_range, rest, &full_line);
+            self.ex_at(ctx, raw_range, rest);
             return;
         }
         // :ce[nter]/:ri[ght]/:le[ft] [width] — audit E2-E4
@@ -1715,7 +1723,7 @@ impl VimState {
                 let cur = ctx.buf.offset_to_line(self.cursor.offset);
                 (cur, cur)
             });
-            self.ex_align(ctx, (first, last), how, rest.trim(), &full_line);
+            self.ex_align(ctx, (first, last), how, rest.trim());
             return;
         }
         // :pu[t] [x] [!] — paste a register as whole lines (audit E5)
@@ -1725,33 +1733,33 @@ impl VimState {
         {
             let above = rest.starts_with('!');
             let arg = rest.trim_start_matches('!').trim();
-            // `:put` has NO count syntax — a digit names the REGISTER
-            // (`:pu 3` pastes `"3`, audit A3; the old parse_reg_count read
-            // it as a count and dropped it, pasting the unnamed register)
+            // `:put` has NO count syntax — a digit names the REGISTER (`:pu 3`
+            // pastes `"3`, audit A3; parse_reg_count reads a leading digit as
+            // a count, so :put keeps its own token parse). The register is the
+            // token's first CHAR, not byte — the old `&tok[1..]` panicked on a
+            // multi-byte head (`:pu 你好` → "byte index 1 is not a char
+            // boundary"). Same accept/reject sets as parse_reg_count
+            // (alphanumeric + specials, minus the read-only `%`/`.`/`:`);
+            // anything after the register char is E488 trailing junk
+            // (`:pu 3x` — vim 9.1 reports "Trailing characters: x").
             let register = match arg.split_whitespace().next() {
                 None => None,
-                Some(tok)
-                    if tok.chars().count() == 1
-                        && !tok.chars().next().unwrap().is_ascii_digit() =>
-                {
-                    match Self::parse_reg_count(arg) {
-                        Ok((reg, _)) => reg,
-                        Err(token) => {
-                            self.report_trailing(ctx, &token, line);
-                            return;
-                        }
-                    }
-                }
                 Some(tok) => {
                     let c = tok.chars().next().unwrap();
-                    if c.is_ascii_digit() {
-                        Some(c)
-                    } else if tok.chars().count() > 1 {
-                        self.report_trailing(ctx, &tok[1..], line);
+                    if !(c.is_ascii_alphanumeric() || "_+\".-#*".contains(c)) {
+                        self.report_trailing(ctx, tok);
                         return;
-                    } else {
-                        Some(c)
                     }
+                    let tail = &tok[c.len_utf8()..];
+                    if !tail.is_empty() {
+                        self.report_trailing(ctx, tail);
+                        return;
+                    }
+                    if let Some(extra) = arg.split_whitespace().nth(1) {
+                        self.report_trailing(ctx, extra);
+                        return;
+                    }
+                    Some(c)
                 }
             };
             self.ex_put(ctx, raw_range, register, !above);
@@ -1766,7 +1774,7 @@ impl VimState {
                 let cur = ctx.buf.offset_to_line(self.cursor.offset);
                 (cur, cur)
             });
-            self.ex_retab(ctx, (first, last), rest.trim(), &full_line);
+            self.ex_retab(ctx, (first, last), rest.trim());
             return;
         }
         // :delm[arks] {marks} — audit E12
@@ -1843,7 +1851,7 @@ impl VimState {
             let (register, count) = match Self::parse_reg_count(rest.trim()) {
                 Ok(parsed) => parsed,
                 Err(token) => {
-                    self.report_trailing(ctx, &token, line);
+                    self.report_trailing(ctx, &token);
                     return;
                 }
             };
@@ -1880,7 +1888,7 @@ impl VimState {
             let (register, count) = match Self::parse_reg_count(rest.trim()) {
                 Ok(parsed) => parsed,
                 Err(token) => {
-                    self.report_trailing(ctx, &token, line);
+                    self.report_trailing(ctx, &token);
                     return;
                 }
             };
@@ -1899,7 +1907,7 @@ impl VimState {
                 self.fail_replay(ctx);
                 return;
             }
-            self.ex_yank_lines(ctx, range, rest.trim(), &full_line);
+            self.ex_yank_lines(ctx, range, rest.trim());
             return;
         }
         // :{range}sor[t] [!] [i] [u] — sort the range's lines (before `s`:
@@ -1914,7 +1922,7 @@ impl VimState {
             // the old current-line default hit ex_sort's single-line early
             // return and silently did nothing)
             let range = raw_range.unwrap_or((0, ctx.buf.line_count().saturating_sub(1)));
-            self.ex_sort(ctx, range, rest.trim(), &full_line);
+            self.ex_sort(ctx, range, rest.trim());
             return;
         }
         // :{range}j[oin][!] [count] — join the range's lines; a ONE-ADDRESS
@@ -1928,7 +1936,7 @@ impl VimState {
             .iter()
             .find_map(|cmd| Self::boundary_cmd_count(line, cmd))
         {
-            self.ex_join(ctx, range, rest.trim(), addr_count, &full_line);
+            self.ex_join(ctx, range, rest.trim(), addr_count);
             return;
         }
         ctx.host
@@ -2122,11 +2130,13 @@ impl VimState {
         let after = &rest[word_end..];
         if substitute {
             let mut chars = after.char_indices();
-            let delim = match chars.next() {
-                Some((_, '!')) => chars.next().map(|(_, c)| c),
-                Some((_, c)) => Some(c),
-                None => None,
-            };
+            // the delimiter is the FIRST char after `s` — including `!`:
+            // `:s` takes no forceit flag, and vim reads `:s!x!y!` as
+            // substitute x→y with `!` delimiting (oracle: on "xaxax" →
+            // "yaxax"). The old reader treated `!` as a bang flag and took
+            // the NEXT char as the delimiter, disagreeing with
+            // ex_substitute and breaking bar-splitting on `:s!x!y!|j`.
+            let delim = chars.next().map(|(_, c)| c);
             if let Some(d) = delim {
                 // whitespace/letters can't delimit `:s` (E146 path) — a bar
                 // here belongs to whatever error the dispatcher reports
@@ -2289,10 +2299,10 @@ impl VimState {
         self.ex_substitute(ctx, line, range);
     }
 
-    /// Drop a leading [range] from a stored substitute line, KEEPING the
-    /// fields and flags — `:&&`/`g&` replay with the remembered flags over
-    /// the freshly given (or default) range (audit E7/E10).
-    fn substitute_dropping_range(cmd: &str) -> String {
+    /// Drop a leading [range] the same way parse_range's scanner reads one:
+    /// digits, `. $ % , ; + -` space and `'x` mark specs. Shared by
+    /// [`Self::substitute_dropping_range`] and [`Self::substitute_without_flags`].
+    fn strip_leading_range(cmd: &str) -> &str {
         let mut end = 0usize;
         let mut i = 0usize;
         while i < cmd.len() {
@@ -2309,32 +2319,18 @@ impl VimState {
             }
             break;
         }
-        cmd[end..].to_owned()
+        &cmd[end..]
+    }
+
+    /// Drop a leading [range] from a stored substitute line, KEEPING the
+    /// fields and flags — `:&&`/`g&` replay with the remembered flags over
+    /// the freshly given (or default) range (audit E7/E10).
+    fn substitute_dropping_range(cmd: &str) -> String {
+        Self::strip_leading_range(cmd).to_owned()
     }
 
     fn substitute_without_flags(cmd: &str) -> String {
-        // drop a leading [range] the same way parse_range's scanner reads
-        // one: digits, . $ % , ; + - space and `'x` mark specs
-        let stripped = {
-            let mut end = 0usize;
-            let mut i = 0usize;
-            while i < cmd.len() {
-                let c = cmd[i..].chars().next().unwrap();
-                if c == '\'' {
-                    i += 1 + cmd[i + 1..].chars().next().map_or(0, char::len_utf8);
-                    end = i.min(cmd.len());
-                    continue;
-                }
-                if c.is_ascii_digit() || matches!(c, '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ')
-                {
-                    i += 1;
-                    end = i;
-                    continue;
-                }
-                break;
-            }
-            &cmd[end..]
-        };
+        let stripped = Self::strip_leading_range(cmd);
         let Some(after_s) = stripped.strip_prefix('s') else {
             return stripped.to_owned();
         };
@@ -2424,22 +2420,13 @@ impl VimState {
         pieces
     }
 
-    /// vim's replacement-side escapes: `\{sep}` and `\\` fold to their
-    /// second character (`:s/a/b\/c/` must produce `b/c`, `:s/a/b\\c/`
-    /// produce `b\c` — probes 9.1). `\r` is vim's line BREAK (the common
-    /// `:%s/,/,\r/g` line-splitting idiom; probe: `:s/o/X\rY/` on "foo bar"
-    /// yields the two lines `fX` / `Yo bar`) and `\n` inserts a NUL byte —
-    /// vim 9.1 byte-level probe: `fX\x00Yo bar`. Both used to pass through
-    /// as literal `\r`/`\n` text, so the idiom silently didn't work. Every
-    /// other `\x` passes through for the regex crate's `$ref` expansion,
-    /// which does not treat backslash specially (so `\c` stays the two
-    /// characters `\c` — an unknown escape is kept verbatim, like vim).
     /// Expand a vim `:s` replacement template against ONE match
     /// (`:h sub-replace-special`): `&` / `\0`-`\9` are backrefs, `~` the
     /// previous replacement, `\u \l \U \L` case modifiers ended by
-    /// `\E`/`\e`, `\r` a line split, `\n` a NUL byte, `\t` a tab, and
-    /// `\\`/`\{sep}` literals. A plain `$` is an ORDINARY character —
-    /// vim's backrefs are `\1`-style, and the old `$1`-to-regex-crate
+    /// `\E`/`\e`, `\r` a line split (the `:%s/,/,\r/g` idiom), `\n` a NUL
+    /// byte, `\t` a tab, and `\\`/`\{sep}` literals. An unknown `\x` is kept
+    /// verbatim, like vim. A plain `$` is an ORDINARY character — vim's
+    /// backrefs are `\1`-style, and the old `$1`-to-regex-crate
     /// pass-through silently ate literal `$1` text (audit C1-C4).
     fn expand_vim_replacement(
         template: &str,
@@ -2915,13 +2902,19 @@ impl VimState {
                 let reuse = c == '\\'
                     && matches!(rest[1..].chars().next(), Some('/') | Some('?') | Some('&'));
                 if c == '/' || c == '?' || reuse {
-                    let (backward, consumed) = if reuse {
+                    let (backward, closed, consumed) = if reuse {
                         let backward = rest[1..].starts_with('?');
-                        (backward, 2)
+                        (backward, true, 2)
                     } else {
                         let backward = c == '?';
                         let term = c;
                         let mut i = term.len_utf8();
+                        // did the scan end on a real closing delimiter, or
+                        // run out of line? `:$/foo\/`'s trailing `\/` is an
+                        // ESCAPED slash that belongs to the pattern — the
+                        // old unconditional `ends_with(term)` truncate turned
+                        // it into `foo\` and the regex compile failed
+                        let mut closed = false;
                         while i < rest.len() {
                             let d = rest[i..].chars().next().unwrap();
                             i += d.len_utf8();
@@ -2932,10 +2925,11 @@ impl VimState {
                                 continue;
                             }
                             if d == term {
+                                closed = true;
                                 break;
                             }
                         }
-                        (backward, i.min(rest.len()))
+                        (backward, closed, i.min(rest.len()))
                     };
                     let mut inner = if reuse {
                         String::new()
@@ -2952,7 +2946,9 @@ impl VimState {
                             Some(p) => inner = p,
                             None => return Err("E35: No previous regular expression".to_owned()),
                         }
-                    } else if inner.ends_with(c) {
+                    } else if closed && inner.ends_with(c) {
+                        // the closing delimiter itself rides at the end of
+                        // the scan — strip exactly one
                         inner.truncate(inner.len() - c.len_utf8());
                     }
                     if inner.is_empty() {
@@ -3163,7 +3159,6 @@ impl VimState {
         (first, last): (usize, usize),
         args: &str,
         addr_count: usize,
-        line_text: &str,
     ) {
         let bang = args.starts_with('!');
         let count_token = args.trim_start_matches('!').trim();
@@ -3173,14 +3168,17 @@ impl VimState {
             self.fail_replay(ctx);
             return;
         }
-        let count = match count_token.parse::<usize>() {
-            Ok(n) => n,
-            Err(_) if count_token.is_empty() => 0,
-            Err(_) => {
-                // vim rejects a junk count like any other trailing garbage
-                self.report_trailing(ctx, count_token, line_text);
-                return;
-            }
+        // a digit run saturates like :d/:y's count (vim accepts
+        // `:j 77777777777777777777` and clamps — Test_address_line_overflow;
+        // the plain parse used to turn overflow into E488 garbage)
+        let count = if count_token.is_empty() {
+            0
+        } else if count_token.bytes().all(|b| b.is_ascii_digit()) {
+            count_token.parse::<usize>().unwrap_or(usize::MAX)
+        } else {
+            // vim rejects a junk count like any other trailing garbage
+            self.report_trailing(ctx, count_token);
+            return;
         };
         // an explicit count of 1 means "join ONE line" = nothing to do
         // (audit A7 — the old path fell through and joined one seam)
@@ -3236,14 +3234,7 @@ impl VimState {
     /// range within `width` display columns (default `textwidth`; vim 9.1
     /// probes: `:ce` on `中文` pads by DISPLAY width, CJK counting 2 —
     /// audit E2-E4). `:le {indent}` prefixes `indent` spaces.
-    fn ex_align(
-        &mut self,
-        ctx: &mut Ctx,
-        (first, last): (usize, usize),
-        how: Align,
-        args: &str,
-        full_line: &str,
-    ) {
+    fn ex_align(&mut self, ctx: &mut Ctx, (first, last): (usize, usize), how: Align, args: &str) {
         // `'textwidth'` 0 = the 80-column default for `:ce`/`:ri` (audit A4
         // — the `.max(1)` turned tw=0 into a 1-column center that no-op'd)
         let mut width = if self.options.textwidth == 0 {
@@ -3258,7 +3249,7 @@ impl VimState {
             Ok(_) => {}
             Err(_) if args.trim().is_empty() => {}
             Err(_) => {
-                self.report_trailing(ctx, args.trim(), full_line);
+                self.report_trailing(ctx, args.trim());
                 return;
             }
         }
@@ -3341,14 +3332,21 @@ impl VimState {
         }
         let cur = ctx.buf.offset_to_line(self.cursor.offset);
         // `:0pu` = "below line 0" = above line 1: route it through the P
-        // path, which inserts before the cursor line
+        // path, which inserts before the cursor line.
+        // `:{range}put` anchors on the RANGE, not the cursor — vim lands the
+        // text after line {last} (before {first} with `!`). The old
+        // `anchor.min(cur)` kept the cursor ON its own line whenever the
+        // cursor sat ABOVE the range, so `:10pu` pasted next to the cursor
+        // instead of after line 10 (vim 9.1 probe: 15 lines, cursor on line
+        // 1, `:10pu a` inserts after line 10) while the exit-cursor math
+        // still trusted `anchor`.
         let (anchor, below) = match range {
-            Some((_, last)) => (last, below && last > 0),
+            Some((first, last)) => (if below { last } else { first }, below && last > 0),
             None => (cur, below),
         };
         let before_lines = ctx.buf.line_count();
         let gen = self.edit_generation;
-        self.cursor.offset = ctx.buf.line_start(anchor.min(cur));
+        self.cursor.offset = ctx.buf.line_start(anchor.min(ctx.buf.line_count() - 1));
         self.begin_edit();
         // reuse the normal-mode put machinery: it already handles
         // linewise/charwise/blockwise registers and cursor placement
@@ -3356,17 +3354,22 @@ impl VimState {
         self.end_edit(ctx);
         self.bump_if_edited(ctx, gen);
         // `:put` parks the cursor on the LAST pasted line (`:h :put` —
-        // audit G5), unlike plain `p` which keeps its first-line rule
+        // audit G5), unlike plain `p` which keeps its first-line rule. An
+        // EMPTY charwise register inserts nothing: pasted == 0 and the
+        // `anchor + pasted - 1` shape used to underflow (anchor == 0), so
+        // the cursor only moves when lines actually landed.
         let pasted = ctx.buf.line_count() - before_lines;
-        let last_pasted = if below {
-            anchor + pasted
-        } else {
-            anchor + pasted - 1
-        };
-        self.cursor.offset = ctx
-            .buf
-            .first_non_blank(last_pasted.min(ctx.buf.line_count() - 1));
-        self.cursor.desired_col = None;
+        if pasted > 0 {
+            let last_pasted = if below {
+                anchor + pasted
+            } else {
+                (anchor + pasted).saturating_sub(1)
+            };
+            self.cursor.offset = ctx
+                .buf
+                .first_non_blank(last_pasted.min(ctx.buf.line_count() - 1));
+            self.cursor.desired_col = None;
+        }
         // do_put's msgmore(nr_lines): a LINEWISE paste of more than 'report'
         // lines reports "N more lines" (charwise pastes never report) —
         // audit E-A-18
@@ -3382,13 +3385,7 @@ impl VimState {
     /// `:retab [n] [!]` — re-express whitespace runs that CONTAIN a tab to
     /// the new tabstop `n` (default: current `'tabstop'`); with `!` pure
     /// space runs are retabbed too (audit E6; `:h :retab`).
-    fn ex_retab(
-        &mut self,
-        ctx: &mut Ctx,
-        (first, last): (usize, usize),
-        args: &str,
-        full_line: &str,
-    ) {
+    fn ex_retab(&mut self, ctx: &mut Ctx, (first, last): (usize, usize), args: &str) {
         let mut bang = false;
         let mut arg = args.trim();
         if let Some(rest) = arg.strip_prefix('!') {
@@ -3404,7 +3401,7 @@ impl VimState {
                 Ok(0) => self.options.tabstop.max(1),
                 Ok(n) if n >= 1 => n,
                 _ => {
-                    self.report_trailing(ctx, arg, full_line);
+                    self.report_trailing(ctx, arg);
                     return;
                 }
             }
@@ -3728,15 +3725,9 @@ impl VimState {
         }
     }
 
-    fn ex_sort(
-        &mut self,
-        ctx: &mut Ctx,
-        (first, last): (usize, usize),
-        flags: &str,
-        line_text: &str,
-    ) {
+    fn ex_sort(&mut self, ctx: &mut Ctx, (first, last): (usize, usize), flags: &str) {
         if flags.chars().any(|c| c.is_ascii_digit()) {
-            self.report_trailing(ctx, flags, line_text);
+            self.report_trailing(ctx, flags);
             return;
         }
         if let Some(bad) = flags
@@ -3814,8 +3805,10 @@ impl VimState {
         let start = ctx.buf.line_start(first);
         let end = ctx.buf.line_range(last).end;
         // the range includes the last line's terminating newline — the join
-        // must give it back or `:%sort` shaves the buffer's final newline
-        let had_trailing_newline = ctx.buf.slice(start..end).ends_with('\n');
+        // must give it back or `:%sort` shaves the buffer's final newline.
+        // char_at reads the single deciding byte; the old slice() cloned the
+        // whole sorted span just to ask ends_with('\n')
+        let had_trailing_newline = end > start && ctx.buf.char_at(end - 1) == Some('\n');
         let mut new_text = lines
             .iter()
             .map(|(_, text)| text.as_str())
@@ -3937,11 +3930,10 @@ impl VimState {
     }
 
     /// Report a rejected `:d`/`:y` argument the way vim does.
-    fn report_trailing(&mut self, ctx: &mut Ctx, token: &str, _line: &str) {
+    fn report_trailing(&mut self, ctx: &mut Ctx, token: &str) {
         // vim 9.1 quotes ONLY the offending tail (audit A15 — the raw-line
         // suffix came from a misread round-14 oracle). An E488 during a
         // replay is a HARD failure (backlog 4 — error aborts, beep continues).
-        let _ = _line;
         ctx.host
             .status_message(&format!("E488: Trailing characters: {token}"));
         self.fail_replay(ctx);
@@ -3953,13 +3945,7 @@ impl VimState {
     /// lines into `"a`, `:1,2y 3` = lines 2-4, vim 9.1 probe — the engine
     /// used to extend the range instead); a lone numeric first argument is a
     /// count (`:2y 3`). The buffer is untouched.
-    fn ex_yank_lines(
-        &mut self,
-        ctx: &mut Ctx,
-        (first, last): (usize, usize),
-        args: &str,
-        line: &str,
-    ) {
+    fn ex_yank_lines(&mut self, ctx: &mut Ctx, (first, last): (usize, usize), args: &str) {
         // an explicit count of 0 is E939 and nothing runs (audit E-A-22)
         if Self::explicit_zero_count(args).is_some() {
             ctx.host.status_message("E939: Positive count required");
@@ -3969,7 +3955,7 @@ impl VimState {
         let (register, count) = match Self::parse_reg_count(args) {
             Ok(parsed) => parsed,
             Err(token) => {
-                self.report_trailing(ctx, &token, line);
+                self.report_trailing(ctx, &token);
                 return;
             }
         };
@@ -4238,9 +4224,11 @@ impl VimState {
     }
 
     /// `:@{reg}` — execute a register's content as Ex command lines (ex_at).
-    /// The register name is the char after `@`; a bare `:@` uses the `@`
-    /// (last-executed) register.
-    fn ex_at(&mut self, ctx: &mut Ctx, range: Option<(usize, usize)>, rest: &str, _line: &str) {
+    /// The register name is the char after `@`. A bare `:@` reads the never-
+    /// written `'@'` slot and just bells — vim's "repeat the last `:@`
+    /// register" (execreg_lastc) is not tracked here (documented gap, not
+    /// an oracle match); `:@:` (the last Ex command via `":`) does work.
+    fn ex_at(&mut self, ctx: &mut Ctx, range: Option<(usize, usize)>, rest: &str) {
         let name = rest.chars().next().unwrap_or('@');
         let content = match self.regs().get(name) {
             Some(r) if !r.text.is_empty() => r.text.clone(),
@@ -4477,8 +4465,9 @@ impl VimState {
                 return;
             }
         }
-        let text = ctx.buf.slice(0..ctx.buf.len());
-        let had_trailing = text.ends_with('\n');
+        // the trailing-newline probe reads ONE byte — the old slice(0..len)
+        // cloned the whole buffer on every `:m`/`:t`
+        let had_trailing = ctx.buf.len() > 0 && ctx.buf.char_at(ctx.buf.len() - 1) == Some('\n');
         let mut lines: Vec<String> = (0..count).map(|l| ctx.buf.line_content(l)).collect();
         let block: Vec<String> = lines[first..=last].to_vec();
         if copy {
@@ -4890,7 +4879,7 @@ impl VimState {
         if let Some(extra) = parts.next() {
             // a 4th segment is vim's E488 quoting it with its separator
             // (audit A10 — the engine only rang the bell)
-            self.report_trailing(ctx, &format!("{sep}{extra}"), line);
+            self.report_trailing(ctx, &format!("{sep}{extra}"));
             return true;
         }
         // A trailing COUNT (`:s/a/X/ 3`, `:s/a/X/3`, `:s/a/X/g2`) adjusts the
@@ -4918,7 +4907,7 @@ impl VimState {
             .unwrap_or(rest.len());
         let (digits, trailing) = rest.split_at(digits_end);
         if !trailing.is_empty() {
-            self.report_trailing(ctx, trailing, line);
+            self.report_trailing(ctx, trailing);
             return true;
         }
         let count = if digits.is_empty() {

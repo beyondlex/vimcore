@@ -26,12 +26,14 @@ impl VisualKind {
 pub enum Mode {
     Normal,
     Insert,
-    /// Replace mode is modeled as insert-with-overwrite; reserved for v1.x.
+    /// `R`-entered overwrite mode: insert that REPLACES each character
+    /// under the cursor instead of shifting text right.
     Replace,
     Visual {
         kind: VisualKind,
     },
-    /// Command-line input (`/` and `?` search prompts).
+    /// Command-line input: the `:` Ex prompt, the `/`/`?` search prompts,
+    /// the `=` expression-register prompt and the `!` filter prompt.
     CommandLine {
         prompt: char,
     },

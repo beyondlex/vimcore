@@ -886,11 +886,6 @@ fn build_rows() -> Vec<(Vec<Key>, Phase, CmdKind)> {
         &["S"],
         CmdKind::Visual(VisualCmd::LinewiseOp(Operator::Change)),
     );
-    // visual `D`: blockwise — block column to each row's end; linewise —
-    // delete the highlighted lines; charwise — span start to line end
-    // (`:h v_D`; the old LinewiseOp(Delete) hit block mode too and wiped
-    // the whole buffer — audit G2)
-    b.visual(&["D"], CmdKind::Operator(Operator::DeleteToEnd));
     b.visual(
         &["X"],
         CmdKind::Visual(VisualCmd::LinewiseOp(Operator::Delete)),
@@ -945,18 +940,13 @@ impl CommandTables {
     }
 
     /// Find the longest terminal command in `keys` (for trie-miss recovery).
+    /// One trie walk (`get` per prefix length used to make this O(n²) on
+    /// the walked sequence).
     pub fn longest_terminal(&self, phase: Phase, keys: &[Key]) -> Option<(usize, CmdKind)> {
-        let mut best = None;
-        for len in 1..=keys.len() {
-            if let Walk::Hit(kind) = self.trie(phase).get(&keys[..len]) {
-                best = Some((len, *kind));
-            }
-        }
-        best
+        let (len, kind) = self.trie(phase).longest_prefix(keys)?;
+        Some((len, *kind))
     }
 }
-
-use crate::keymap::Walk;
 
 /// Which mapping class applies to a phase/mode.
 pub fn mapping_class_for(mode: crate::mode::Mode) -> ModeClass {

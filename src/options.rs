@@ -184,7 +184,9 @@ impl Options {
             return Err(format!("E521: Number required after =: {name}={value}"));
         }
         // saturate an overflowing digit string on the correct SIDE of zero:
-        // vim reports E487 for a huge negative and E474 for a huge positive
+        // vim reports E487 for a huge negative; a huge POSITIVE errors E474
+        // only for 'tabstop' — the other numerics clamp to MAX_OPTION_VALUE
+        // (a deliberate divergence: vim accepts up to 2^31 for sw/tw/so)
         let n: i64 = if value.starts_with('-') {
             value.parse::<i64>().unwrap_or(i64::MIN)
         } else {
@@ -310,9 +312,11 @@ impl Options {
         Some(format!("  {}={}", canon, self.value_of(canon)))
     }
 
-    /// `:set all&` — reset EVERY option to its default (vim 9.1 probe:
-    /// `:set ts=9` + `:set all&` → `tabstop=8`; the engine used to LIST the
-    /// options instead of resetting them, audit8 A-2).
+    /// `:set all&` — reset EVERY option to ITS default. The reset target is
+    /// this engine's own default set (`VALUE_TABLE`, deliberately diverging
+    /// from vim on e.g. tabstop=4) — vim 9.1 resets ts to 8, audit8 A-2
+    /// pinned the engine's choice of its own defaults; the engine used to
+    /// LIST the options instead of resetting them.
     pub fn reset_all(&mut self) {
         let defaults = Options::default();
         self.number = defaults.number;

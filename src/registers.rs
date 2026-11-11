@@ -20,7 +20,9 @@ pub struct Register {
 }
 
 /// The register file. `"x` reads/writes register `x`; the unnamed register is
-/// the register named `"` itself and mirrors every write (vim semantics).
+/// the register named `"` itself and mirrors every YANK/DELETE write (vim
+/// semantics). The special slots — search, last-insert, last-command,
+/// expression — deliberately bypass the mirror (each writer documents it).
 #[derive(Clone, Debug, Default)]
 pub struct Registers {
     /// Bumped on EVERY register write (audit D4): the macro player compares
@@ -56,12 +58,14 @@ pub fn is_write_valid(name: char) -> bool {
     !matches!(name, LAST_INSERT | '%' | LAST_COMMAND | '/' | '=')
 }
 
-/// `text.repeat(count)` under a hard byte ceiling. Counts arrive unvalidated
-/// from the keyboard and `99999999p` must clamp the pasted volume instead of
-/// multiplying the register into an OOM (vim dies the same way; the engine
-/// refuses to). Pairs with [`crate::ops::clamped_repeat_count`].
+/// The paste volume ceiling shared by every repeat clamp. Counts arrive
+/// unvalidated from the keyboard and `99999999p` must clamp the pasted
+/// volume instead of multiplying the register into an OOM (vim dies the
+/// same way; the engine refuses to).
+pub(crate) const MAX_PASTE_BYTES: usize = 16 * 1024 * 1024;
+
+/// `text.repeat(count)` under [`MAX_PASTE_BYTES`].
 pub(crate) fn clamped_repeat(text: &str, count: usize) -> String {
-    const MAX_PASTE_BYTES: usize = 16 * 1024 * 1024;
     let count = count.min((MAX_PASTE_BYTES / text.len().max(1)).max(1));
     text.repeat(count)
 }
@@ -137,27 +141,15 @@ impl Registers {
         }
     }
 
-    /// Write to a register. `name` of `UNNAMED` writes to the unnamed slot
-    /// only. Every write also updates the unnamed mirror (except the
-    /// blackhole), matching vim. Uppercase `A`-`Z` APPEND to the lowercase
-    /// register instead of writing a separate slot (vim's `"Ayy`).
-    /// Store the last search pattern into `"/` (`@/`): a plain named slot —
-    /// it must never touch the unnamed register, unlike [`Self::store`].
-    pub fn store_search(&mut self, pattern: String) {
+    /// A plain charwise named slot that never touches the unnamed mirror —
+    /// the write shape shared by the search / last-insert / last-command /
+    /// expression / plain-named writers (their docs say WHY no mirror).
+    /// Deliberately no `write_gen` bump: the macro sync watches LETTER
+    /// registers only, and a spurious bump would downgrade a synced macro
+    /// from the lossless key cache to a lossy text re-parse.
+    fn store_special(&mut self, name: char, text: String) {
         self.named.insert(
-            '/',
-            Register {
-                text: pattern,
-                kind: RegisterKind::Charwise,
-            },
-        );
-    }
-
-    /// `".` — record the text the last insert session typed (audit D1;
-    /// mirrors the search slot: no unnamed write).
-    pub fn store_last_insert(&mut self, text: String) {
-        self.named.insert(
-            LAST_INSERT,
+            name,
             Register {
                 text,
                 kind: RegisterKind::Charwise,
@@ -165,15 +157,21 @@ impl Registers {
         );
     }
 
+    /// Store the last search pattern into `"/` (`@/`): a plain named slot —
+    /// it must never touch the unnamed register, unlike [`Self::store`].
+    pub fn store_search(&mut self, pattern: String) {
+        self.store_special('/', pattern);
+    }
+
+    /// `".` — record the text the last insert session typed (audit D1;
+    /// mirrors the search slot: no unnamed write).
+    pub fn store_last_insert(&mut self, text: String) {
+        self.store_special(LAST_INSERT, text);
+    }
+
     /// `":` — record the last Ex command line (audit D3).
     pub fn store_last_command(&mut self, cmd: String) {
-        self.named.insert(
-            LAST_COMMAND,
-            Register {
-                text: cmd,
-                kind: RegisterKind::Charwise,
-            },
-        );
+        self.store_special(LAST_COMMAND, cmd);
     }
 
     /// A letter register's raw text, if set (audit D4 — the macro/register
@@ -186,25 +184,13 @@ impl Registers {
     /// bookkeeping (the macro recorder's register mirror, audit D4b).
     pub fn store_named_plain(&mut self, name: char, text: String) {
         self.write_gen += 1;
-        self.named.insert(
-            name,
-            Register {
-                text,
-                kind: RegisterKind::Charwise,
-            },
-        );
+        self.store_special(name, text);
     }
 
     /// `"=` — store the expression prompt's evaluated result (audit C9).
     /// Read-only through the write funnels like the other specials.
     pub fn store_expression(&mut self, text: String) {
-        self.named.insert(
-            EXPRESSION,
-            Register {
-                text,
-                kind: RegisterKind::Charwise,
-            },
-        );
+        self.store_special(EXPRESSION, text);
     }
 
     pub fn store(&mut self, name: char, text: String, kind: RegisterKind) {
@@ -342,6 +328,12 @@ impl Registers {
         use_reg_one: bool,
     ) {
         match explicit {
+            // vim wraps the whole register-write block in
+            // `if (oap->regname != '_')` (ops.c:853): a blackhole delete
+            // writes NOTHING. The old path still ran the use_reg_one ring
+            // shift, so `"_d%`/`"_dn`/`"_d}`a` polluted `"1`-`"9` even
+            // though store_ext silently dropped the blackhole slot itself.
+            Some(BLACKHOLE) => {}
             Some(name) => {
                 if use_reg_one {
                     self.shift_numbered_ring();

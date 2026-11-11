@@ -45,12 +45,15 @@
 //! - falsified: `S` writes `"1`+unnamed, `s`/`x` write only `"-`, block `p`
 //!   swap, `2gp` charwise cursor, `v_u`/`v_U`/`v_~`, the search-motion body of
 //!   `dn`.
-//! - falsified: after visual `p`, `gv` reselects **the pasted text** — the
-//!   engine's PutReplace gv chain already matches nv_put_opt's b_visual
-//!   rewrite (oracle `wviwpgvy` yanks back the pasted text; the first probe
-//!   spun through vacuously because the setup register held the same value,
-//!   and re-verifying with `"a` showed the engine really gives 'XY'. That
-//!   candidate, originally numbered C-14, was removed from this file).
+//! - REVERSED (was believed "already matches"): after visual `p`, `gv`
+//!   reselects **the pasted text** — nv_put_opt rewrites b_visual to
+//!   b_op_start/b_op_end. This file's 2024 note believed the engine's
+//!   pending-stash chain already did that; a 2026 review probe with
+//!   genuinely UNEQUAL lengths (`ylvllpgvx` on "abcdef": 1-char register
+//!   over a 3-char selection) caught it reselecting the replaced span
+//!   (engine "f" vs vim "def"), and `finish_visual_put` now writes the put
+//!   range directly
+//!   (review_regressions::gv_after_visual_put_reselects_put_text).
 //! - probe-methodology note: visual-paste probes must paste **different**
 //!   text (putting 'def' back onto 'def' leaves the text unchanged and cannot
 //!   be told apart from a no-op, producing a vacuous pass).
