@@ -15,6 +15,34 @@ and the version numbers match `Cargo.toml`.
 - **`objects::range` takes an `ignorecase: bool`** — tag objects (`it`/`at`) follow
   `'ignorecase'` like vim (`p_ic ? MB_STRICMP : STRCMP`), instead of hardcoded
   ASCII case-insensitivity. Pass `vim.options.ignorecase` from the caller.
+- **`VimState::set_pending_unknown_char(Some(c))` now APPENDS to the pending
+  queue** instead of overwriting it (the field's documented queue invariant —
+  an overwrite dropped chars a mapping prefix parked earlier). `None` still
+  clears.
+
+### Behavior (2026-11 review pass #2, 2026-11-16; oracle-evidenced, pinned in `tests/review_regressions.rs`)
+
+- `:move`/`:copy` full spellings work (`:move 2`, `:copy 1`); words sharing
+  the `m` head (`:match`) still report E492 like vim.
+- `exec_ex` and `:@` register replay skip a leading `:` run (vim
+  do_one_cmd) — `exec_ex(":d")` used to E492.
+- `:[range]d#`/`:[range]y"`/`:put3` parse a PACKED register after the command
+  word (vim REGSTR; letters still never pack). `:j` accepts a leading
+  l/p/# print-flag run and prints the joined line; `:p`/`:l`/`:nu`/`:#`
+  take a count (`:p 3` prints 3 lines, parks on the last).
+- `:s` p/l/# flags print the last substituted line; the `&` flag is refused
+  with E488 (the engine keeps no flag memory — a silent no-op was worse).
+- `:m`/`:t` rewrite only the affected buffer region (the old path cloned
+  every line and replaced the whole buffer — O(file) per move).
+- The `!filter` shell pipeline writes stdin from a worker thread (large
+  spans can no longer deadlock the pipe) and reports a failing filter's
+  exit code as vim's "shell returned N" while still applying its output.
+- Replace-mode `<CR>` splits the line without consuming the char under the
+  cursor (vim: `Rz<CR>` → "z\nbc"); block `C` delete + typed text is ONE
+  undo step; block-insert `{count}` repeats share the 16 MiB paste ceiling;
+  `2cw` no longer lands mid-character on a CJK landing word; `*`/`#` clear
+  a stale `/pat/e` search offset; unset-mark ranges report vim's bare
+  `E20: Mark not set` (no name).
 
 ### Behavior (2026-11 review pass; oracle-evidenced, pinned in `tests/review_regressions.rs`)
 

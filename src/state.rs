@@ -143,7 +143,8 @@ struct InsertRepeat {
     /// drift the typed text alone can't express.
     indent_strokes: usize,
     /// The whitespace unit the last stroke added (per-stroke indent).
-    #[allow(dead_code)]
+    /// Read back on the `.` replay's `<C-t>` rescale path (`InsertRepeat`
+    /// replication, audit D10).
     indent_unit: String,
 }
 
@@ -949,8 +950,15 @@ impl VimState {
     }
 
     /// Platform plumbing (see [`VimState::take_pending_unknown_chars`]).
+    /// Queue-APPEND semantics, matching the field: `Some(c)` joins the BACK
+    /// of the queue — an overwrite here would drop chars an earlier mapping
+    /// prefix parked, the very bug the queue exists for (see the field doc).
+    /// `None` clears it (the host's composition ended, nothing is pending).
     pub fn set_pending_unknown_char(&mut self, c: Option<char>) {
-        self.pending_unknown_chars = c.into_iter().collect();
+        match c {
+            Some(c) => self.pending_unknown_chars.push(c),
+            None => self.pending_unknown_chars.clear(),
+        }
     }
 
     /// Platform plumbing: printable chars the key interceptor declined in
@@ -2872,7 +2880,11 @@ impl VimState {
                 // end) — the rows below shift by the EXTENDED delta
                 let mut delta = delta;
                 if repeat > 1 {
-                    let extra = block.text.repeat(repeat - 1);
+                    // the same allocation ceiling as every other repeat path
+                    // (registers::clamped_repeat): `99999999Ixy` on two rows
+                    // must not grow the buffer by hundreds of megabytes —
+                    // `take_total_count()` lets a count of up to 10^9 through
+                    let extra = crate::registers::clamped_repeat(&block.text, repeat - 1);
                     self.edit_insert(ctx, self.cursor.offset, &extra);
                     self.cursor.offset += extra.len();
                     delta += extra.len() as isize;
@@ -2900,7 +2912,10 @@ impl VimState {
                     // buffer insert itself would panic the host)
                     let offset = crate::buffer::floor_to_char_boundary(ctx.buf, offset);
                     let replica = if repeat > 1 {
-                        std::borrow::Cow::Owned(block.text.repeat(repeat))
+                        // same ceiling as the typing-row extension above
+                        std::borrow::Cow::Owned(crate::registers::clamped_repeat(
+                            &block.text, repeat,
+                        ))
                     } else {
                         std::borrow::Cow::Borrowed(block.text.as_str())
                     };
@@ -3045,11 +3060,21 @@ impl VimState {
             // the original sat: a wide original (`中` under `a`) shifts the
             // text, and pre-edit coordinates made the BS match fail —
             // `R中a<BS>` used to restore nothing (round 30 probe).
+            //
+            // A typed `<CR>` is NOT an overwrite: vim's Replace-mode CR only
+            // splits the line, consuming nothing (`R<CR>` on "abc" keeps the
+            // "a" — 9.1 probe). The overwrite loop stops at the first `\n`
+            // (and at the line end); everything from there on is a pure
+            // insert recorded as `None` entries, so backspacing over the
+            // break joins the lines back instead of "restoring" a eaten char.
             let mut end = at;
             let line_end = ctx.buf.line_end(ctx.buf.offset_to_line(at));
             let mut typed_prefix = 0usize;
             let mut overwritten = 0usize;
             for c in expanded.chars() {
+                if c == '\n' {
+                    break;
+                }
                 match ctx.buf.next_char_offset(end) {
                     Some(next) if next <= line_end => {
                         self.replace_overwritten
@@ -3063,6 +3088,7 @@ impl VimState {
             }
             // appended chars land from the post-edit end of the overwritten
             // run onward, one per char of the appended tail of `expanded`
+            // (the `\n` + autoindent suffix included)
             let tail_bytes_start = expanded
                 .char_indices()
                 .nth(overwritten)
@@ -3537,7 +3563,11 @@ impl VimState {
                     park_on_edge: false,
                 });
                 self.begin_insert(InsertKind::Insert);
-                self.end_edit(ctx);
+                // NO end_edit here: the undo group stays open across the
+                // typing session, exactly like block `c` below — vim undoes
+                // `<C-v>jlCXY<Esc>` with ONE `u` (delete + typed text are a
+                // single step; the group closes in `exit_insert`). The old
+                // early end_edit split the two into two undo steps.
             }
             Operator::Change => {
                 // block `c` stores the deleted block too (vim 9.1 probe:
@@ -5220,12 +5250,10 @@ impl VimState {
                 None => self.marks.take_restorable_marks().unwrap_or_default(),
             };
             if !batch.is_empty() {
-                let mut restored = Vec::with_capacity(batch.len());
                 for (name, off) in &batch {
+                    // floor_to_char_boundary already clamps past-buffer
+                    // offsets to buf.len(), so no extra bounds check here
                     let off = crate::buffer::floor_to_char_boundary(ctx.buf, *off);
-                    if off > ctx.buf.len() {
-                        continue;
-                    }
                     // vim 9.1 parks a restored mark on its line's LAST
                     // character (oracle: `ma dd u` on "  foo" →
                     // getpos("'a") = (1,5) — the trailing 'o', not the
@@ -5238,10 +5266,8 @@ impl VimState {
                         off
                     };
                     self.marks.set(*name, off);
-                    restored.push((*name, off));
                 }
                 self.pending_restore = Some(batch);
-                let _ = restored;
             }
         }
         self.cursor.offset = clamp_cursor(
@@ -5589,7 +5615,11 @@ impl VimState {
                         break;
                     }
                 }
-                self.republish_search(ctx);
+                // NO extra republish_search here: every successful
+                // history_step already republishes on the restored text
+                // (an O(full-buffer) scan — `3u` used to run it four times
+                // where three suffice). A failed step changes nothing, so
+                // there is nothing to republish on that path either.
                 ctx.host.changed();
             }
             // m{char}: mark set is completed by the char argument

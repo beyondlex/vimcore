@@ -119,7 +119,10 @@ fn probe_increment_radix_edges() {
     assert!(!f.text().is_empty());
 }
 
-/// Probe 5: pressing Enter in Replace mode replaces the cursor char with a newline (vim: splits the line).
+/// Probe 5: pressing Enter in Replace mode SPLITS the line at the cursor —
+/// vim consumes nothing (`:h R` + 9.1 re-probe 2026-11: `R<CR>` on "abc" at
+/// col 1 → "a\nbc"; the old engine turned the cursor char INTO the newline,
+/// "a\nc", eating the 'b' and mis-stacking the BS-restore entry).
 #[test]
 fn probe_replace_mode_enter_splits_line() {
     let f = {
@@ -128,7 +131,7 @@ fn probe_replace_mode_enter_splits_line() {
         f.feed_raw(Key::named("enter"));
         f
     };
-    assert_eq!(f.text(), "a\nc\n", "R<CR> should turn the cursor char into a newline");
+    assert_eq!(f.text(), "a\nbc\n", "R<CR> splits at the cursor, consuming nothing");
 }
 
 /// Probe 6: Esc immediately after visual-block `I` (no input) — must not copy, must not panic.

@@ -132,8 +132,15 @@ pub fn span_from_motion(
             // changes "b \n\ncd" — through the END of the landing word
             // (audit B1).
             if count > 1 {
-                // next_word_end reports the INCLUSIVE last char
-                let word_end = word::next_word_end(buf, target, big) + 1;
+                // next_word_end reports the INCLUSIVE last char: step one
+                // full CHAR past it (`+ 1` only ever held for ASCII — on a
+                // CJK landing word the byte landed mid-character and the
+                // host's slice/delete panicked; vim `2cw` on "中文 bar"
+                // changes through 文's LAST byte)
+                let word_end = word::next_word_end(buf, target, big);
+                let word_end = buf
+                    .next_char_offset(word_end)
+                    .unwrap_or(word_end + 1);
                 return OpSpan {
                     start,
                     end: word_end.max(buf.line_end(start_line)),
@@ -465,10 +472,14 @@ pub fn object_span_count(
     };
     // count-beyond detection (audit5 B-13: `3yap` without a third paragraph
     // BEEPs and selects nothing — testdir assert_beeps). `done` counts
-    // SELECTED OBJECTS. A forward-found block consumed the whole count inside
-    // block_range (the count-th unmatched opener) — count it as satisfied.
+    // SELECTED OBJECTS so far; the loop stops short of `count` when the
+    // buffer runs out and the caller turns that into the bell. A
+    // forward-found block consumed the whole count inside block_range (the
+    // count-th unmatched opener) — count it as satisfied, nothing left to
+    // climb.
     let mut done = if count_consumed { count.max(1) } else { 1usize };
-    for _ in 1..if count_consumed { 1 } else { count.max(1) } {
+    let remaining = if count_consumed { 0 } else { count.max(1) - 1 };
+    for _ in 0..remaining {
         let mut probe = range.end.min(buf.len());
         // an INNER block's end sits just past its closer; re-probing there
         // re-selects the same block (zero progress). Step over the closer so
@@ -892,14 +903,15 @@ pub fn apply(
         Operator::DeleteToEnd => {
             let first = ctx.buf.offset_to_line(span.start);
             let last = last_line_of_span(ctx.buf, span);
-            let mut s2 = OpSpan {
+            let s2 = OpSpan {
                 start: ctx.buf.line_start(first),
                 end: ctx.buf.line_range(last).end,
                 linewise: true,
             };
-            if merges_following_line_break(ctx.buf, &s2) {
-                s2.end += 1;
-            }
+            // no merges_following_line_break check here: that rule is
+            // charwise-only (its first condition is `!span.linewise`) and a
+            // linewise span would never trigger it — the dead call used to
+            // suggest visual `D` could merge across lines
             delete_span(vim, ctx, &s2, register)
         }
         Operator::Yank => yank_span(vim, ctx, span, register),

@@ -90,8 +90,8 @@ vim.handle_key_ro(&mut ctx, key);
   `]c` jumps diff chunks); pending operators and visual extension come
   for free, and the folding concept stays out of the engine.
 
-Details and vim 9.1 evidence: see `PLAN_READONLY.md` and the read-only
-pipeline section of `NOTES.md`.
+Details and vim 9.1 evidence: see the read-only pipeline section of
+`NOTES.md`.
 
 ## Integration quality has a tested floor (TCK)
 

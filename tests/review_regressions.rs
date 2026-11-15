@@ -852,22 +852,24 @@ fn substitute_star_pattern_replaces_empty_match() {
 // ---- ranges with unset marks report E20 (vim-verified) -----------------------
 
 /// `:'<,'>d` on a buffer that never entered visual: vim reports
-/// `E20: Mark '< not set`; the engine used to report E16 for everything
-/// (conflating "mark not set" with "bad range syntax").
+/// `E20: Mark not set` (bare, no mark name — 9.1 re-probe via `-V1` log,
+/// 2026-11; errors.h E20 has no name interpolation); the engine used to
+/// report E16 for everything (conflating "mark not set" with "bad range
+/// syntax"), then over-corrected to a named variant.
 #[test]
 fn range_with_unset_visual_marks_reports_e20() {
     let mut f = Fixture::new("abc\n");
     f.feed([":", "'", "<", ",", "'", ">", "d", "<CR>"]);
-    assert_eq!(f.host.statuses, ["E20: Mark '< not set"]);
+    assert_eq!(f.host.statuses, ["E20: Mark not set"]);
     assert_eq!(f.text(), "abc\n"); // buffer untouched
 }
 
-/// Same for plain named marks (vim: E20: Mark 'a not set).
+/// Same for plain named marks (vim 9.1: also the bare `E20: Mark not set`).
 #[test]
 fn range_with_unset_named_mark_reports_e20() {
     let mut f = Fixture::new("abc\ndef\n");
     f.feed([":", "'", "a", ",", "$", "d", "<CR>"]);
-    assert_eq!(f.host.statuses, ["E20: Mark 'a not set"]);
+    assert_eq!(f.host.statuses, ["E20: Mark not set"]);
     assert_eq!(f.text(), "abc\ndef\n");
 }
 
@@ -1926,7 +1928,7 @@ fn double_prefill_range_takes_last_two_addresses() {
         .iter()
         .find(|s| s.contains("E20"))
         .expect("E20 expected");
-    assert_eq!(quoted, "E20: Mark '< not set", "{quoted}");
+    assert_eq!(quoted, "E20: Mark not set", "{quoted}");
 }
 
 // ---- round 24: cursor landing on trailing grapheme clusters -------------------
@@ -3158,4 +3160,192 @@ fn pipeline_reports_unknown_when_a_declined_key_precedes_a_wait() {
         KeyResult::Unknown,
         "the declined `x` decides the walk's result even though `w` waits"
     );
+}
+
+// ---- the 2026-11 review pass (cmdline/state/ops/search findings) -------------
+
+/// `:move`/`:copy` FULL spellings were E492→E16: `parse_move_copy` stripped
+/// the `m`/`t` prefix without a command boundary, so `:move 2` parsed
+/// `"ove 2"` as a destination address. vim 9.1 probe: `:move 2` moves line 1
+/// below line 2 (`beta alpha gamma delta`), `:match` is E492.
+#[test]
+fn move_copy_full_spelling_works() {
+    let mut f = Fixture::new("alpha\nbeta\ngamma\ndelta\n");
+    f.feed([":", "m", "o", "v", "e", " ", "2", "<CR>"]);
+    assert_eq!(f.text(), "beta\nalpha\ngamma\ndelta\n", "{:?}", f.host.statuses);
+
+    let mut g = Fixture::new("alpha\nbeta\ngamma\ndelta\n");
+    g.feed([":", "c", "o", "p", "y", " ", "1", "<CR>"]);
+    assert_eq!(g.text(), "alpha\nalpha\nbeta\ngamma\ndelta\n");
+}
+
+/// A word sharing the `m` head must stay E492 (vim picks commands by word).
+#[test]
+fn match_still_reports_e492() {
+    let mut f = Fixture::new("alpha\nbeta\n");
+    f.feed([":", "m", "a", "t", "c", "h", "<CR>"]);
+    assert_eq!(f.text(), "alpha\nbeta\n");
+    assert!(f.host.statuses.iter().any(|s| s.contains("E492")));
+}
+
+/// A leading `:` run is skipped before parsing (vim do_one_cmd):
+/// `exec_ex(":d")` used to E492 because only the interactive prompt path
+/// guaranteed a colon-free line — and a `:@a` register line can start with
+/// `:` too.
+#[test]
+fn exec_ex_skips_leading_colons() {
+    let mut f = Fixture::new("alpha\nbeta\n");
+    {
+        let mut ctx = vimcore::state::Ctx {
+            buf: &mut f.buf,
+            host: &mut f.host,
+        };
+        f.vim.exec_ex(&mut ctx, ":1d");
+    }
+    assert_eq!(f.text(), "beta\n");
+}
+
+/// vim's Replace-mode `<CR>` only SPLITS the line, consuming nothing
+/// (9.1 probe: `R<CR><Esc>` on "abc" → empty line + "abc"; `Rz<CR><Esc>` →
+/// "z\nbc"). The engine used to overwrite the char under the cursor with the
+/// break and push it onto the restore stack.
+#[test]
+fn replace_mode_enter_splits_without_eating() {
+    let mut f = Fixture::new("abc\n");
+    f.feed(["R", "<CR>", "<Esc>"]);
+    assert_eq!(f.text(), "\nabc\n");
+
+    // typed text rides the IME path (type_text), keys stay key events
+    let mut g = Fixture::new("abc\n");
+    g.feed(["R"]);
+    g.type_text("z");
+    g.feed(["<CR>", "<Esc>"]);
+    assert_eq!(g.text(), "z\nbc\n");
+}
+
+/// Block `C` delete + typed text is ONE undo step (vim 9.1: one `u` restores
+/// `<C-v>jlCXY<Esc>` wholesale). The engine's early `end_edit` split it into
+/// two undo groups.
+#[test]
+fn block_change_to_end_is_one_undo_step() {
+    let mut f = Fixture::new("abcd\nefgh\n");
+    f.feed(["<C-v>", "j", "l", "C"]);
+    f.type_text("XY");
+    f.feed(["<Esc>"]);
+    assert_eq!(f.text(), "XY\nXY\n");
+    f.feed(["u"]);
+    assert_eq!(f.text(), "abcd\nefgh\n", "one undo restores the whole op");
+}
+
+/// Block-insert `{count}` repeat shares the engine's paste-volume ceiling
+/// (`clamped_repeat`): `<C-v>j99999999Ixy<Esc>` must not allocate gigabytes
+/// (it used to call `text.repeat(count)` raw — a 400 MB buffer on two rows).
+#[test]
+fn block_insert_repeat_is_clamped() {
+    let mut f = Fixture::new("ab\ncd\n");
+    f.feed(["<C-v>", "j", "9", "9", "9", "9", "9", "9", "9", "9", "I"]);
+    f.type_text("xy");
+    f.feed(["<Esc>"]);
+    assert!(
+        f.text().len() <= 34 * 1024 * 1024,
+        "the repeat clamps to the shared ceiling, got {} bytes",
+        f.text().len()
+    );
+    // both rows got the (clamped) text: the typing row starts with it, the
+    // replica row below ends at its untouched "cd"
+    assert!(f.text().starts_with("xy"), "typing row got the text");
+    assert!(f.text().ends_with("cd\n"), "replica row kept its tail");
+}
+
+/// `2cw` over a CJK landing word: `next_word_end` reports the last CHAR's
+/// START byte; the old `+ 1` landed inside the multibyte char and the host's
+/// slice/delete panicked. vim: `2cwX<Esc>` on "foo⏎⏎中文 bar" → "X bar".
+#[test]
+fn change_two_words_through_cjk_no_panic() {
+    let mut f = Fixture::new("foo\n\n中文 bar\n");
+    f.feed(["2", "c", "w"]);
+    f.type_text("X");
+    f.feed(["<Esc>"]);
+    assert_eq!(f.text(), "X bar\n");
+}
+
+/// `*`/`#` is a NEW search command: the old `/pat/e` offset dies with it
+/// (vim search.c zerores spats[].off on every do_search entry — after
+/// `/aa/e<CR> j0*`, the next `n` lands on the match START, not `e`-shifted).
+#[test]
+fn star_clears_stale_search_offset() {
+    let mut f = Fixture::new("aa bb\ncc bb aa\n");
+    f.feed(["/", "a", "a", "/", "e", "<CR>"]);
+    f.feed(["j", "0", "*"]);
+    f.feed(["n"]);
+    let line2_start = f.buf.line_start(1);
+    assert_eq!(f.cursor(), line2_start, "n lands on the cc match START");
+}
+
+/// REGSTR packing: `:d#` deletes (register `#` — vim consumes a valid
+/// yank-register straight after the command word), `:1j l` joins with the
+/// list flag printed. Both used to E492.
+#[test]
+fn packed_register_and_join_flags() {
+    let mut f = Fixture::new("alpha\nbeta\ngamma\n");
+    f.feed([":", "1", "d", "#", "<CR>"]);
+    assert_eq!(f.text(), "beta\ngamma\n");
+
+    let mut g = Fixture::new("alpha\nbeta\ngamma\n");
+    g.feed([":", "1", "j", " ", "l", "<CR>"]);
+    assert_eq!(g.text(), "alpha beta\ngamma\n");
+    assert_eq!(g.host.statuses, ["alpha beta$"], "list flag renders $");
+}
+
+/// `:p 3` — the print family takes an EX_COUNT (prints 3 lines, parks the
+/// cursor on the last printed line's first non-blank). Used to E492.
+#[test]
+fn print_takes_count() {
+    let mut f = Fixture::new("alpha\nbeta\ngamma\ndelta\n");
+    f.feed([":", "p", " ", "3", "<CR>"]);
+    assert_eq!(f.text(), "alpha\nbeta\ngamma\ndelta\n", "buffer untouched");
+    assert_eq!(f.host.statuses, ["alpha", "beta", "gamma"]);
+    assert_eq!(f.cursor(), f.buf.line_start(2), "parks on line 3");
+}
+
+/// `:s` print flags print the last substituted line; the `&` flag (repeat
+/// previous flags) is refused loudly instead of silently doing nothing.
+#[test]
+fn substitute_print_flags_and_refused_amp() {
+    let mut f = Fixture::new("alpha\nbeta\n");
+    f.feed([":", "1", ",", "1", "s", "/", "a", "/", "Z", "/", "p", "<CR>"]);
+    assert_eq!(f.text(), "Zlpha\nbeta\n");
+    assert_eq!(f.host.statuses, ["Zlpha"], "the substituted line prints");
+
+    let mut g = Fixture::new("alpha\n");
+    g.feed([":", "s", "/", "a", "/", "B", "/", "&", "<CR>"]);
+    assert_eq!(g.text(), "alpha\n", "nothing ran");
+    assert!(g.host.statuses.iter().any(|s| s.contains("E488")));
+}
+
+/// `:put3` — a digit packs as the REGISTER (put has no EX_COUNT); an empty
+/// register 3 reports vim's E353, not E492.
+#[test]
+fn put_packs_digit_register() {
+    let mut f = Fixture::new("alpha\nbeta\n");
+    f.feed([":", "p", "u", "t", "3", "<CR>"]);
+    assert_eq!(f.text(), "alpha\nbeta\n");
+    assert!(
+        f.host.statuses.iter().any(|s| s.contains("E353")),
+        "register-3 put ran and found it empty: {:?}",
+        f.host.statuses
+    );
+}
+
+/// `set_pending_unknown_char` has queue-APPEND semantics (the field doc's
+/// own invariant): two Some() calls must leave BOTH chars queued.
+#[test]
+fn pending_unknown_char_appends() {
+    let mut f = Fixture::new("\n");
+    f.vim.set_pending_unknown_char(Some('a'));
+    f.vim.set_pending_unknown_char(Some('b'));
+    assert_eq!(f.vim.take_pending_unknown_chars(), vec!['a', 'b']);
+    f.vim.set_pending_unknown_char(Some('c'));
+    f.vim.set_pending_unknown_char(None);
+    assert_eq!(f.vim.take_pending_unknown_chars(), Vec::<char>::new());
 }

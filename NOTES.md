@@ -16,6 +16,79 @@ the other rounds use the commit of the corresponding round). This file
 keeps a summary section per round (round / findings / fixes / key
 points); the per-item evidence lives in git history.
 
+## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-11 review pass #2 (2026-11-16, three parallel audits + fixes; regression pins in `tests/review_regressions.rs` "the 2026-11 review pass")
+
+Three parallel line-by-line audits (cmdline/ex, state, ops/objects/registers)
+with vim 9.1 oracle probes for every semantic claim. Fixed this round:
+
+- `:move`/`:copy` full spellings parsed (`parse_move_copy` now has a command
+  boundary + the full word list — `:move 2` used to E16 on `"ove 2"`); a word
+  sharing the `m` head (`:match`) stays E492 like vim.
+- `execute_ex_inner` skips a leading `:` run (vim do_one_cmd) — `exec_ex(":d")`
+  and `:@a` register lines starting with `:` used to E492.
+- `run_shell_filter` writes stdin from a worker thread (a filter emitting more
+  than the pipe buffer while still reading stdin deadlocked write-then-read;
+  vim dodges the same trap with temp files). A non-zero filter exit now
+  reports vim's "shell returned N" and still applies the output.
+- REGSTR packing: `:d#`/`:y"`/`:y#` (a valid yank-register straight after the
+  command word — vim consumes it, 9.1 probes; `:d#` deletes while
+  getreg('#') stays EMPTY) and `:put3` (put has no EX_COUNT, digits pack as
+  the register, ex_docmd.c "accept numbered register only when no count
+  allowed"). Letters never pack (`:da`/`:putx` stay E492 — the word
+  continues).
+- `:j` is an EX_FLAGS command: a leading `l`/`p`/`#` run prints the joined
+  line (`:1j l` → the joined line with `$`); `:p`/`:l`/`:nu`/`:#` take a
+  COUNT (`:p 3` prints 3 lines and parks on the last) — both used to E492.
+- `:s` p/l/# flags print the LAST substituted line (post-split); `&` (repeat
+  previous flags) is refused E488 instead of silently doing nothing — the
+  engine has no flag memory (divergence #18).
+- E20 message: bare `E20: Mark not set` in BOTH range parsers (vim errors.h
+  has no name interpolation; `-V1` log probes re-verified; the old
+  `E20: Mark '< not set` test pins were corrected to match).
+- Replace-mode `<CR>` only splits the line (no overwrite entry, no char
+  consumed — 9.1 probe `Rz<CR>` → "z\nbc"); the old loop ate the char under
+  the cursor and pushed the break onto the BS-restore stack.
+- Block `C` (`BlockChangeToEnd`) keeps the undo group OPEN across the typing
+  session (removed the early `end_edit`) — vim undoes `<C-v>jlCXY<Esc>` with
+  ONE `u`.
+- Block-insert `{count}` repeat runs through `clamped_repeat` like every
+  other repeat path (`<C-v>j99999999Ixy` used to call `text.repeat(count)`
+  raw — a 400 MB buffer on two rows).
+- `2cw` over a CJK landing word: `next_word_end` + one full CHAR (the old
+  `+ 1` landed mid-`文` and panicked the host's slice/delete; vim changes
+  through 文's last byte).
+- `*`/`#` zero the stale search offset (`search_word_under_cursor` entry —
+  vim's do_search resets spats[].off on every entry; `/aa/e` then `*` must
+  not carry the `e` anchor into the next `n`).
+- `ex_copymove` rewrites only the AFFECTED REGION (the old path cloned every
+  line and replaced 0..buf.len()); oracle parity re-probed on
+  no-trailing-newline / to-bottom / CJK shapes.
+- `set_pending_unknown_char(Some)` APPENDS to the queue (the field doc's own
+  invariant; the old overwrite dropped chars a mapping prefix parked).
+- `history_step` mark-restore dead code removed; the stale
+  `#[allow(dead_code)]` on `InsertRepeat.indent_unit` removed; the redundant
+  per-arm `republish_search` after Undo/Redo removed (history_step already
+  republishes per step).
+- `expandtab=true` / `scrolloff=4` defaults recorded in the divergence
+  ledger (#17) — deliberate but previously unrecorded.
+
+`PLAN_READONLY.md` deleted (executed plan; the outcome lives in the
+read-only pipeline section below and the CHANGELOG), README/lib.rs doc
+pointers re-pointed at NOTES.md.
+
+### Known debt recorded (not fixed this round)
+
+- **Three Ex address parsers** share no code (`parse_range`'s chain rules,
+  `split_address_offsets`, `parse_dest_address`) and have already drifted
+  apart in subtle ways (search-address chaining: line-number compare vs byte
+  compare). A shared "address lexer + offset accumulator" seam exists; the
+  `ex_command_is_edit` vs dispatcher boundary rules should share one matcher
+  (the `:put3` E21-vs-E492 inconsistency the audit caught is fixed via the
+  packed-register boundary, but the structural duplication remains).
+- `={motion}` (Reindent) scans from buffer top every time (O(whole buffer)
+  per `gg=G`); low priority — `=` is not hot, and the module has a measured
+  precedent that whole-block scans beat trait-walking.
+
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — Read-only pipeline (PLAN_READONLY P1/P2: M1–M4, 2026-10-12, 9 cases in `tests/readonly_pipeline.rs` + 5 in `src/tck.rs`)
 
 The first real consumer is alacer's diff view (a read-only diff browser:
@@ -2907,6 +2980,21 @@ for oracle evidence, then changed the engine.
     `execreg_lastc`): the engine tracks no last-executed-register slot, so `:@` reads the
     never-written `'@'` slot and bells; `:@:` (last Ex command via `":`) works.
     Documented on `ex_at` (2026-11 review).
+17. **`expandtab` defaults to true, `scrolloff` to 4** (vim 9.1 factory:
+    `noexpandtab`, `scrolloff=0`). Deliberate ergonomics defaults that were
+    in `Options::default` but missing from this ledger until the 2026-11
+    review pass; hosts pinning vim-factory values should `:set` them.
+18. **`:s` refuses the `&` flag with E488**: vim's `&` flag repeats the
+    PREVIOUS substitution's flags (`:h :s` flags table); the engine keeps no
+    flag memory, and silently accepting the flag while doing nothing was
+    worse than refusing (2026-11 review). The p/l/# print flags ARE
+    implemented (they print the last substituted line).
+19. **`:[range]w {file}` does not take a file argument**: the host owns
+    persistence (`VimHost::save()` has no parameter), so `:w` reports E492 on
+    any argument and `:{range}w` drops the range (the round that introduced
+    the `save()` hook records the range drop in its section, "vim's
+    `:[range]w` writes part of the file"). vim writes the range to the named
+    file.
 
 ## 6. Performance notes
 

@@ -252,6 +252,15 @@ pub fn jump_to_match(
     // the acceptance walk is deterministic per pass, so the landing stays
     // defined (and the arithmetic bounded) however large the typed count is
     // (the u64-overflow contract of the round-24 probe).
+    //
+    // `len * 8 + 8` is the step budget that matters: past the first wrap
+    // every remaining candidate is ACCEPTED (the walk's only rejection rule,
+    // `!advances && !wrapped`, dies once `wrapped` is true), so `count`
+    // effective hops cost at most `len` (first wrap) + count; dividing the
+    // budget by `len` converts it into pass count, and `+ 1` covers the
+    // partial first pass before any acceptance. Anything beyond the budget
+    // re-lands on the same candidate, which is exactly the bounded landing
+    // this formula promises.
     let passes = count.max(1).saturating_mul(len.max(1)).min(len * 8 + 8) / len.max(1) + 1;
     let want = count.max(1);
     let mut accepted = 0usize;
@@ -359,6 +368,12 @@ pub fn search_word_under_cursor(
     whole_word: bool,
 ) -> bool {
     let offset = vim.cursor.offset;
+    // `*`/`#` is a NEW search command: the old offset dies with it (vim's
+    // do_search zeroes spats[].off on every entry, search.c:1394) — `/aa/e`
+    // then `*` must not carry the `e` anchor into the next `n` (9.1 probe:
+    // after `*`, `n` lands on the match START). The `/` prompt path
+    // re-assigns the offset itself, so only this entry point clears it.
+    vim.search.offset = None;
     // not on a word char: scan forward to the next NON-BLANK within this
     // line. Continuation chars (combining marks) count as blank here —
     // they are invisible cluster tails (glued to the blank behind them on
