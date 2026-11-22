@@ -50,6 +50,83 @@ pub fn is_bool_option(name: &str) -> bool {
     canonical_bool(name).is_some()
 }
 
+/// Split a `:set` argument in the operator forms into `(name, op, operand)`:
+/// `ts+=4` → ("ts", '+', "4"), also `ts-=2` and `ts^=8`. The FIRST operator
+/// occurrence wins, so `ts+=-2` is an ADD of -2 rather than a `-=` of the
+/// operand behind the second operator. `None` when no operator form appears
+/// (the plain `name=value` family keeps its own arm) or the name side is
+/// empty. Shared by the runtime `:set` and the rc parser.
+pub fn split_set_operator(arg: &str) -> Option<(&str, char, &str)> {
+    for (needle, op) in [("+=", '+'), ("-=", '-'), ("^=", '^')] {
+        if let Some(idx) = arg.find(needle) {
+            let (name, rest) = arg.split_at(idx);
+            if name.is_empty() {
+                return None;
+            }
+            return Some((name, op, &rest[2..]));
+        }
+    }
+    None
+}
+
+/// vim's `vim_str2nr` numeric literal with STR2NR_ALL (what
+/// do_set_option_number feeds): optional leading `-` — never `+`, which is
+/// why `ts=+4` stays E521 — then `0x`/`0X` hex, `0b`/`0B` binary, a
+/// leading-0 OCTAL run, or decimal. A leading-0 run containing 8/9 falls
+/// back to DECIMAL for the whole literal (`ts=09` → 9; `ts=010` → 8, 9.1
+/// probes). The whole string must parse; overflow saturates. `None` = no
+/// number (E521 at the call site).
+pub fn parse_vim_number(s: &str) -> Option<i64> {
+    let (neg, digits) = match s.strip_prefix('-') {
+        Some(d) => (true, d),
+        None => (false, s),
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    // overflow saturates on the MAGNITUDE; the sign is applied afterwards
+    // (checked_neg guards the i64::MIN edge, which vim clamps anyway)
+    let saturate = |r: Result<i64, _>| r.unwrap_or(i64::MAX);
+    let n = if let Some(hex) = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
+        if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        saturate(i64::from_str_radix(hex, 16))
+    } else if let Some(bin) = digits
+        .strip_prefix("0b")
+        .or_else(|| digits.strip_prefix("0B"))
+    {
+        if bin.is_empty() || !bin.bytes().all(|b| b == b'0' || b == b'1') {
+            return None;
+        }
+        saturate(i64::from_str_radix(bin, 2))
+    } else if digits.len() > 1 && digits.starts_with('0') {
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if digits.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+            saturate(i64::from_str_radix(digits, 8))
+        } else {
+            // an 8 or a 9 in a 0-prefixed run: vim_str2nr re-reads the
+            // whole literal as decimal
+            saturate(digits.parse::<i64>())
+        }
+    } else {
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        saturate(digits.parse::<i64>())
+    };
+    Some(if neg {
+        n.checked_neg().unwrap_or(i64::MIN)
+    } else {
+        n
+    })
+}
+
 /// Defaults for `:set {name}&` — mirrors [`Options::default`]. Keep the two
 /// in sync (a drift makes `ts&` reset to a non-default value).
 const VALUE_DEFAULTS: &[(&str, usize)] = &[
@@ -169,6 +246,19 @@ impl Options {
     /// quotes the name AS TYPED (alias or canonical), like vim
     /// (`:set tabstop=-1` → "tabstop=-1", `:set ts=-1` → "ts=-1").
     pub fn set_value(&mut self, name: &str, value: &str) -> Result<(), String> {
+        let display = format!("{name}={value}");
+        self.set_value_displayed(name, value, &display)
+    }
+
+    /// [`Options::set_value`] with the error quoting decoupled from the
+    /// `name=value` pair: the operator forms must quote the WHOLE argument
+    /// (`E487: Argument must be positive: ts-=10`, 9.1 PTY probe).
+    fn set_value_displayed(
+        &mut self,
+        name: &str,
+        value: &str,
+        display: &str,
+    ) -> Result<(), String> {
         const MAX_OPTION_VALUE: usize = 1_000_000;
         // vim's real ceiling for 'tabstop' is 9999 (E474 past it: 9.1 probe
         // `:set ts=10000`); the other numeric options accept very large
@@ -178,30 +268,29 @@ impl Options {
         let Some(canon) = canonical_value(name) else {
             return Err(format!("E518: Unknown option: {name}"));
         };
-        // optional sign then digits, whole string: `+4`/`4x`/`4.5`/`` → E521
-        let digits = value.strip_prefix('-').unwrap_or(value);
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(format!("E521: Number required after =: {name}={value}"));
-        }
+        // vim's do_set_option_number parses with vim_str2nr (STR2NR_ALL):
+        // hex `0x10`/`0X10` → 16, binary `0b101` → 5, a leading-0 run is
+        // OCTAL (`ts=010` → 8) UNLESS it contains 8/9, which makes the whole
+        // literal decimal (`ts=09` → 9). Whole string must parse:
+        // `+4`/`4x`/`4.5`/`` → E521 (a leading `+` is not a str2nr sign —
+        // kept as the documented E521 divergence).
+        let Some(n) = parse_vim_number(value) else {
+            return Err(format!("E521: Number required after =: {display}"));
+        };
         // saturate an overflowing digit string on the correct SIDE of zero:
         // vim reports E487 for a huge negative; a huge POSITIVE errors E474
         // only for 'tabstop' — the other numerics clamp to MAX_OPTION_VALUE
         // (a deliberate divergence: vim accepts up to 2^31 for sw/tw/so)
-        let n: i64 = if value.starts_with('-') {
-            value.parse::<i64>().unwrap_or(i64::MIN)
-        } else {
-            value.parse::<i64>().unwrap_or(i64::MAX)
-        };
         if n < 0 {
-            return Err(format!("E487: Argument must be positive: {name}={value}"));
+            return Err(format!("E487: Argument must be positive: {display}"));
         }
         let v = n as usize;
         if canon == "tabstop" {
             if v == 0 {
-                return Err(format!("E487: Argument must be positive: {name}={value}"));
+                return Err(format!("E487: Argument must be positive: {display}"));
             }
             if v > MAX_TABSTOP {
-                return Err(format!("E474: Invalid argument: {name}={value}"));
+                return Err(format!("E474: Invalid argument: {display}"));
             }
         }
         let v = v.min(MAX_OPTION_VALUE);
@@ -213,6 +302,41 @@ impl Options {
             _ => unreachable!("VALUE_TABLE and this match are out of sync"),
         }
         Ok(())
+    }
+
+    /// `:set {name}{op}{operand}` for `op` in `+`/`-`/`^` (the `+=`/`-=`/`^=`
+    /// spellings of option.c do_set's OP_ADDING/OP_REMOVING/OP_PREPENDING).
+    /// The OPERAND is a full signed vim number: `ts+=-2` subtracts 2,
+    /// `ts^=0x2` multiplies by 2 (9.1 probes). Numerics compute on the
+    /// current value and re-validate through the plain-set rules — a
+    /// negative OUTCOME is E487 quoting the whole argument (9.1: `ts-=10`
+    /// from 8 → `E487: Argument must be positive: ts-=10`). A boolean option
+    /// takes no value in any form → E474 (9.1: `:set ic+=1` →
+    /// `E474: Invalid argument: ic+=1`).
+    pub fn apply_set_operator(
+        &mut self,
+        name: &str,
+        op: char,
+        operand: &str,
+        display: &str,
+    ) -> Result<(), String> {
+        if self.bool_option(name).is_some() {
+            return Err(format!("E474: Invalid argument: {display}"));
+        }
+        let Some(canon) = canonical_value(name) else {
+            return Err(format!("E518: Unknown option: {name}"));
+        };
+        let Some(delta) = parse_vim_number(operand) else {
+            return Err(format!("E521: Number required after =: {display}"));
+        };
+        let cur = self.value_of(canon) as i64;
+        let new = match op {
+            '+' => cur.saturating_add(delta),
+            '-' => cur.saturating_sub(delta),
+            '^' => cur.saturating_mul(delta),
+            _ => unreachable!("split_set_operator only yields +-^"),
+        };
+        self.set_value_displayed(name, &new.to_string(), display)
     }
 
     /// True when `name` (canonical or alias) names a numeric option —

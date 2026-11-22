@@ -49,23 +49,6 @@ impl ObjectRange {
     }
 }
 
-/// Map the single-letter aliases (`b`, `B`) to their bracket pairs.
-pub fn resolve_alias(c: char, inner: bool) -> Option<TextObject> {
-    match c {
-        'b' => Some(TextObject::Block {
-            inner,
-            open: '(',
-            close: ')',
-        }),
-        'B' => Some(TextObject::Block {
-            inner,
-            open: '{',
-            close: '}',
-        }),
-        _ => None,
-    }
-}
-
 pub fn range(
     buf: &dyn VimBuffer,
     offset: usize,
@@ -600,30 +583,101 @@ fn block_range(
     let close_pos = close_pos?;
 
     if inner {
-        // empty pairs are fine: `ci(` on `()` must be able to insert between
-        // the brackets (zero-width inner range)
-        let start = open_pos + open.len_utf8();
-        // cross-line inner: vim takes the line AFTER the open through the
-        // line BEFORE the close — both surrounding newlines survive, so the
-        // lines never join (audit5 B-15: `di[` on " \n[\none [two]\nthre\n]"
-        // leaves " \n[\n]"; `di(` on the multi-line call leaves "x = (\n)")
-        let start_line = buf.offset_to_line(start);
-        let end_line = buf.offset_to_line(close_pos);
-        if end_line > start_line + 1
-            || (end_line == start_line + 1 && close_pos == buf.line_start(end_line))
-        {
-            let inner_start = buf.line_start(start_line + 1);
-            let inner_end = buf.line_range(end_line - 1).end;
-            if inner_start <= inner_end {
-                return Some(ObjectRange::charwise(inner_start, inner_end));
-            }
+        // vim's current_block inner shape (textobject.c `:h i(`; the
+        // cross-line matrix was PTY-verified against 9.1 — the `-es`
+        // channel LIES on some of these shapes, see the D/A probes):
+        //
+        // * the START is one char past the open bracket; when the open is
+        //   the line's LAST char, incl() skips the line break too (`x = (\n
+        //   foo)` starts on line 2's first char);
+        // * the END walks back from the close (decl: one char, and a step
+        //   off column 0 lands on the previous line's terminator);
+        // * when the close is at column 0, or the walk back crossed the
+        //   close's leading indent (`sol`), the end becomes the close
+        //   line's COLUMN 0 as an EXCLUSIVE end — which then takes vim's
+        //   do_pending_operator end adjustment: LINEWISE when the start
+        //   sits at/before its first non-blank (`di(` on `(` / `foo` / `)`
+        //   removes the middle line), otherwise inclusive at the previous
+        //   line's last char (`di(` on `x = (foo` + `)` deletes just
+        //   "foo", the rows never join — the old branch bundled both
+        //   shapes behind one close-only condition and deleted nothing or
+        //   joined the rows instead);
+        // * without `sol` the range ends on the char before the close,
+        //   INCLUSIVE (`( x )` inner = " x ");
+        // * no text in between (`()`, `(\n)`) is a zero-width range —
+        //   `ci(` must still be able to insert between the brackets.
+        let open_line = buf.offset_to_line(open_pos);
+        let close_line = buf.offset_to_line(close_pos);
+        let mut start = open_pos + open.len_utf8();
+        // incl: a start with no character under it (the open ends the line)
+        // steps over the line break
+        if start >= buf.line_end(open_line) && open_line + 1 < buf.line_count() {
+            start = buf.line_start(open_line + 1);
         }
-        Some(ObjectRange::charwise(start, close_pos))
+        let mut end = close_pos;
+        // sol: the close is at column 0, or only indent precedes it
+        let mut sol = close_pos == buf.line_start(close_line);
+        end = decl(buf, end);
+        // inindent(1): everything from the line start through the cursor is
+        // blank — walk back over the close's indent, arming `sol`
+        while end < buf.first_non_blank(buf.offset_to_line(end)) {
+            sol = true;
+            end = decl(buf, end);
+        }
+        if sol {
+            // the walk always ends on the line ABOVE the close (inindent is
+            // false at a terminator), so the exclusive end is the close
+            // line's column 0
+            let end0 = buf.line_start(close_line);
+            if start >= end0 {
+                // zero-width ON the close line (the open also ended its
+                // line, `(\n)`): `ci(` inserts there, `di(` deletes nothing
+                return Some(ObjectRange::charwise(start, start));
+            }
+            let start_line = buf.offset_to_line(start);
+            if start <= buf.first_non_blank(start_line) {
+                // the column-1 promotion: linewise over the covered lines
+                // (`di(` on `(` / `foo` / `)` removes the middle line)
+                return Some(ObjectRange {
+                    start: buf.line_start(start_line),
+                    end: buf.line_range(close_line - 1).end,
+                    linewise: true,
+                });
+            }
+            // not promoted: vim's end adjustment moves the exclusive end
+            // back onto the previous line's last char, INCLUSIVE — the
+            // engine's charwise end is exclusive, i.e. exactly the previous
+            // line's terminator (`di(` on `x = (foo` + `)` deletes "foo",
+            // both rows survive)
+            return Some(ObjectRange::charwise(start, buf.line_end(close_line - 1)));
+        }
+        if start <= end {
+            // no sol: the range ends on the char BEFORE the close,
+            // INCLUSIVE — the engine's end convention is exclusive
+            let end = buf.next_char_offset(end).unwrap_or(end);
+            return Some(ObjectRange::charwise(start, end));
+        }
+        // no text in between: zero-width at the start
+        Some(ObjectRange::charwise(start, start))
     } else {
         Some(ObjectRange::charwise(
             open_pos,
             close_pos + close.len_utf8(),
         ))
+    }
+}
+
+/// vim's decl (misc2.c): one character back; a step off column 0 lands on
+/// the PREVIOUS line's terminator position (the crossing dec skips the
+/// EOL NUL). At the top of the file the position stays put.
+fn decl(buf: &dyn VimBuffer, p: usize) -> usize {
+    let line = buf.offset_to_line(p);
+    if p > buf.line_start(line) {
+        buf.prev_char_offset(p).unwrap_or(p)
+    } else if line > 0 {
+        buf.line_end(line - 1)
+    } else {
+        p
     }
 }
 

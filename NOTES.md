@@ -16,6 +16,117 @@ the other rounds use the commit of the corresponding round). This file
 keeps a summary section per round (round / findings / fixes / key
 points); the per-item evidence lives in git history.
 
+## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-11 review pass #3 (2026-11-23, three parallel audits + oracle re-verification + fixes; regression pins in `tests/review_pass3.rs`)
+
+Three parallel read-only audits (architecture/DRY, editing core, key
+pipeline) followed by an oracle re-verification pass. **The measurement
+lesson of this round: the `-es` typeahead channel produced FALSE results on
+several cross-line shapes** (`di(` on `x = (foo` + `)` reported a no-op in
+`-es`; the PTY run showed vim deleting "foo"), and the audit2 E7 `v<C-o>`
+oracle recording was contaminated by its own `:echo mode()` probe (typing
+`:` in Visual ends Visual mode). PTY (expect) is now the required channel
+for every cross-line/visual shape; the D/A probes re-ran everything.
+
+Semantics fixed (each pinned in `tests/review_pass3.rs`, oracle-evidenced):
+
+- **`i(`/`i{` inner-block shapes rewritten** (`objects.rs::block_range`):
+  the old branch bundled the start/end/sol decisions behind one
+  close-only condition. New implementation follows vim's `current_block`
+  (textobject.c): start = incl(open) — skipping the line break when the
+  open ends its line; end = decl(close) walking back over the close's
+  indent (arming `sol`); `sol` ends become the close line's column 0,
+  which the engine converts per the column-1 rules (LINEWISE when the
+  start sits at/before its first non-blank, else inclusive at the
+  previous line's last char). Oracle A-matrix (PTY): `di(` on
+  `x = (foo`+`)` → deletes "foo", rows survive; `x = (foo`+`bar)` joins;
+  `(`+`foo`+`)` removes the middle line; `(`+`)` / `x = (`+`)` are
+  zero-width (ci( inserts); audit5 B-15 unchanged.
+- **`/pat/e±N` off-by-one** (`search.rs`): the `e` anchor sits on the
+  match's LAST character (`m.end - 1`), so `e±N` counts from there — the
+  old exclusive-end base + bare-`e`-=-1 pairing masked only the bare form
+  (oracle B: `/world/e+2` → second X, `e-2` → 'r', `e` ≡ `e+0`).
+- **`"add` shifts the numbered ring** (`registers.rs::store_delete`): the
+  shift condition is `MLINE || line_count > 1 || use_reg_one`, independent
+  of the explicit register name (oracle C: `"add` → @1 + @a; `"bdd` →
+  @2 = first, @1 = second; only the `"-` write is name-gated).
+- **`d)`/`d*` set use_reg_one** (`state.rs`): the sentence motions and
+  StarSearch were missing from the flag's motion list (oracle E: both
+  write @1 AND @-).
+- **`*`/`#` ident probe** (`search.rs::search_word_under_cursor`): two
+  passes like vim's find_ident_at_pos — the first WORD ahead on the line
+  wins (`*` on the `!` of "foo !!! bar" searches `\<bar\>`), else the
+  non-blank RUN (`foo !!!` searches `!!!`, not the single `!`).
+- **Insert-mode C-w/C-u join at line start** (`insert_mode.rs`): the
+  shared `insert_join_previous_line` (BS joins route through it too).
+  Divergence ledger #11 re-reversed (see the ledger entry); block
+  sessions BEEP instead of joining (PTY).
+- **Search-jump wrap feedback** (`search.rs::report_wrap` +
+  `jump_to_match` returning `SearchLanding`): vim shows "search hit
+  BOTTOM, continuing at TOP" and beeps on a wrapping `n`/`*` (PTY n1/F3).
+- **Visual-mode register prefix honored** (`state.rs::end_command`): a
+  `"{reg}` prefix stays pending through visual mode — `"+Vjd` /
+  `"+<C-v>d` reach the host clipboard (PTY probe; previously the prefix
+  was cleared on `V`/`<C-v>` and on every visual motion, so visual
+  operators always wrote the DEFAULT register).
+- **Visual `<C-o>` beeps and CONTINUES** (revised audit2_e E7): the r3c
+  "exits to Normal" recording was measurement contamination (the probe's
+  own `:` keystroke ends Visual); visual.txt's beep-and-continue list is
+  the truth (PTY: `vjj<C-o>x` deletes the live selection, bell observed).
+- **Undo/redo mark-restore pairing** (`state.rs::history_step`): the
+  parked batch is DIRECTIONAL (`pending_restore_from_redo`) and a new
+  undo group kills it — `ma dd u u` restores the OLDER batch, and
+  `ma dd u <C-r> mb dd u` restores b instead of replaying the stale a
+  batch (the old unconditional take() violated the field's own doc).
+- **`pending_visual_cursor` actually shifts** in the three edit funnels +
+  `refloor_stored_offsets` (the field doc claimed it; block/linewise `gv`
+  cursor ends were stale bytes — parity_round7 pin corrected to the
+  post-edit coordinates per PTY).
+- **Block `d`/`c` mirror the host clipboard** (`store_block_rows`): the
+  D/C-end/yank arms each synced inline; this path skipped it, so `"+`
+  block deletes never reached the clipboard.
+- **`write_gen` no longer ticks on blackhole stores** (`registers.rs::store_ext`):
+  `"_x` was demoting macro replay to the lossy text path.
+- **`:set` arithmetic + numeric literals** (`options.rs`): `+=`/`-=`/`^=`
+  with signed vim-number operands (`ts+=-2`, `ts^=0x2`), hex/octal/binary
+  literals with the 8/9-decimal fallback (`ts=0x10`/`010`/`09`/`0b101`),
+  E474 for booleans with a value, E487/E521/E474 quoting the WHOLE
+  argument (PTY K probes). The rc parser routes the same shapes
+  (`Setting::Arithmetic`) and gained the `inv` prefix.
+- **`pending_timeout_ro`** added: a read-only host can settle a held
+  mapping prefix (before, the only RO option was dropping it, losing the
+  key vim executes on the timeout).
+
+Refactors / cleanups (zero behaviour change):
+
+- `state.rs` → `state/` (mod.rs + `number.rs`), `cmdline.rs` → `cmdline/`
+  (mod.rs + `substitute.rs`) — the first two extractions of the
+  god-file split; child modules keep the parent's private fields visible,
+  so no field visibility changed. The remaining candidates (state/block.rs,
+  cmdline/range.rs, cmdline/ex_cmds.rs) are recorded below.
+- `stop_replay()` (three pipeline exit paths), `publish_current_match()`
+  (`n`/`N` + the prompt jumps), `split_set_operator` shared by the
+  runtime `:set` and the rc parser.
+- Dead code removed (zero callers in this crate, the test suites and all
+  three host repos): the `debug_*` family (8 methods, two of them exact
+  duplicates), `objects::resolve_alias`, `VimState::ensure_normal_mode`,
+  `VimState::registers_snapshot`.
+
+Docs: `Cargo.toml` description caught up with the feature surface; the
+tck.rs header no longer points at an INTEGRATION.md that only exists in
+the host repos; I18N_PLAN.md got a completion banner (vimcore side done).
+
+Known debt / next steps (unchanged by this round unless noted):
+
+- The remaining god-file extractions: `state/block.rs` (the visual-block
+  machinery + `BlockInsert`, ~800 lines), `cmdline/range.rs` (~650) and
+  `cmdline/ex_cmds.rs` (~1600). The three Ex ADDRESS parsers still have
+  no shared code (pass #2's debt, unchanged).
+- `edit_group`-style closure helper for the begin/end_edit boilerplate
+  (~60 sites) — deliberately skipped this round; the mechanical win is
+  smaller than the diff noise.
+- The `:set` cap divergence (#31 family) and the `:s` zero-width line-end
+  divergence (#30 family) unchanged.
+
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-11 review pass #2 (2026-11-16, three parallel audits + fixes; regression pins in `tests/review_regressions.rs` "the 2026-11 review pass")
 
 Three parallel line-by-line audits (cmdline/ex, state, ops/objects/registers)
@@ -2957,10 +3068,17 @@ for oracle evidence, then changed the engine.
 10. ~~`\\"` escaped quotes~~ (**fixed in Round 14**: `quote_positions` decides by backslash
     run length mod 2; the quote after `\\"` now pairs correctly as a literal backslash + a
     real quote).
-11. ~~insert-mode `<C-w>`/`<C-u>` at line start did not delete the newline~~ (Round 9
-    implemented a join; **Round 30's typeahead probes REVERSED that**: vim 9.1 deletes
-    NOTHING when there is no character before the cursor on this line — bs default and
-    bs=start agree — so the engine no longer joins, and block-insert strokes beep).
+11. insert-mode `<C-w>`/`<C-u>` at line start deletes the newline (join). (Round 9
+    implemented a join; **Round 30's typeahead probes REVERSED that** to a no-op;
+    **the 2026-11 review pass #3 re-reversed it with PTY evidence**: the round-30
+    probes sat on LINE 1, where ins_bs unconditionally refuses (`lnum == 1 &&
+    col == 0` beeps) — on line >= 2 the shared ins_bs code takes the
+    "Delete newline!" branch because the 9.1 `'backspace'` default
+    `indent,eol,start` contains `eol`. Oracle D1/D2: `2G0i<C-u>x<Esc>` /
+    `<C-w>` on ['aaaa','bbbb'] → ['aaaaxbbbb']. The engine joins again via the
+    shared `insert_join_previous_line`; block-insert strokes BEEP instead of
+    joining (oracle: `\x16 j I <C-w>` rings once), matching the block-BS
+    precedent. The round-30 `-es` channel was the measurement trap.)
 12. **`:g`, `:normal`, functions/autocmd are unsupported**, routed to E492 or the rc
     `ignored` collection (the same trade-off as IdeaVim). (`:sort` was implemented in
     Round 23: `ex_sort`, incl. E475/numeric sort/`u` dedup/`!` reversal.) The

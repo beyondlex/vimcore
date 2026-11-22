@@ -548,15 +548,9 @@ impl VimState {
                 }
                 return;
             }
-            // crossed the line start: join with the previous line; the top
-            // entry belongs to a position at/after the join point and is
-            // discarded to keep the remaining stack position-consistent
-            self.replace_overwritten.pop();
-            self.begin_edit();
-            self.edit_delete(ctx, at - 1..at);
-            self.republish_search(ctx);
-            self.cursor.offset = at - 1;
-            ctx.host.changed();
+            // crossed the line start: join with the previous line (the
+            // Replace-stack discard happens inside the shared helper)
+            self.insert_join_previous_line(ctx, false);
             return;
         }
 
@@ -608,13 +602,7 @@ impl VimState {
             }
         } else if at > 0 {
             // join with the previous line
-            self.begin_edit();
-            self.edit_delete(ctx, at - 1..at);
-            self.cursor.offset = at - 1;
-            self.insert_session_text.push('\u{8}');
-            self.count_insert_backspace();
-            self.republish_search(ctx);
-            ctx.host.changed();
+            self.insert_join_previous_line(ctx, true);
         }
     }
 
@@ -640,11 +628,11 @@ impl VimState {
     /// `<C-w>`: delete the word before the cursor, like typing `b` then
     /// deleting. Word classes follow normal mode (`(`, `bar`, `)` are three
     /// separate words). Whitespace between the line start and the cursor
-    /// goes in ONE stroke (the autoindent wipe). At the line start with
-    /// nothing typed the stroke is a NO-OP — round 30's typeahead probes
-    /// REVERSED the round-9 claim of a join: vim 9.1 deletes nothing when
-    /// there is no character before the cursor on this line (bs default and
-    /// bs=start probes agree), so the engine never joins lines here.
+    /// goes in ONE stroke (the autoindent wipe). At the line start the
+    /// stroke takes the shared ins_bs branch and JOINS the row with the one
+    /// above ([`Self::insert_join_previous_line`] — the round-30 no-join
+    /// probes sat on line 1, where ins_bs unconditionally refuses; NOTES
+    /// divergence #11 revised on the 2026-11 re-probe).
     ///
     /// The deletion never backs over the line's TYPING START
     /// ([`VimState::insert_typed_start`]) — vim deletes newly entered
@@ -657,6 +645,18 @@ impl VimState {
     fn insert_delete_word_before(&mut self, ctx: &mut Ctx) {
         let at = self.cursor.offset;
         let line_start = ctx.buf.line_start(ctx.buf.offset_to_line(at));
+        // nothing before the cursor on this line → the ins_bs join (line 1
+        // has nothing above and stays refused by the `at > 0` guard)
+        if at == line_start && at > 0 {
+            if self.in_block_insert() {
+                // a block session can't model a join (the replica is
+                // per-row); vim's block insert beeps here like BS does
+                ctx.host.bell();
+                return;
+            }
+            self.insert_join_previous_line(ctx, false);
+            return;
+        }
         // whitespace between the line start and the cursor goes in ONE
         // stroke (vim 9.1 probes: `i<C-w>` from c2/c3 of `  y` wipes the run
         // back to col 1 — the autoindent wipe; the old code fell through to
@@ -698,8 +698,6 @@ impl VimState {
             self.insert_delete_typed_span(ctx, target..at);
             self.cursor.offset = target;
         }
-        // else: nothing before the cursor on this line — vim deletes
-        // nothing (round 30, no join)
     }
 
     /// `<C-u>`: delete the newly typed characters on this line — vim's
@@ -707,15 +705,24 @@ impl VimState {
     /// pre-existing text before the typing start survives). For a session
     /// that has not typed on this line the stroke falls back to the line
     /// start (`backspace=start` shape; P7 probe: cursor col 2 of "hello
-    /// world", `i<C-u>` → "o world"). At the line start with nothing typed
-    /// vim deletes nothing — the round-9 claim of a join was a mis-probe
-    /// (round 30 typeahead re-check: `i<C-u>` at (2,1) of ['aaaa','bbbb']
-    /// → ['aaaa','bbbb'] unchanged) — so the dead end is inert here too.
+    /// world", `i<C-u>` → "o world"). At the line start the stroke takes
+    /// the shared ins_bs branch and JOINS the row with the one above
+    /// ([`Self::insert_join_previous_line`] — same re-probe as C-w).
     /// Replace mode restores the overwritten characters inside the deleted
     /// span.
     fn insert_delete_to_line_start(&mut self, ctx: &mut Ctx) {
         let at = self.cursor.offset;
         let line_start = ctx.buf.line_start(ctx.buf.offset_to_line(at));
+        // nothing before the cursor on this line → the ins_bs join (the
+        // `at > 0` guard keeps line 1's refusal)
+        if at == line_start && at > 0 {
+            if self.in_block_insert() {
+                ctx.host.bell();
+                return;
+            }
+            self.insert_join_previous_line(ctx, false);
+            return;
+        }
         let floor = match self.insert_typed_start {
             Some(t) if t < at => crate::buffer::floor_to_char_boundary(ctx.buf, t).max(line_start),
             _ => line_start,
@@ -724,6 +731,38 @@ impl VimState {
             self.insert_delete_typed_span(ctx, floor..at);
             self.cursor.offset = floor;
         }
+    }
+
+    /// The `<BS>`-family join: the cursor sits at column 0 of a line with at
+    /// least one line above — delete the line break and pull the row up
+    /// (vim's ins_bs "Delete newline!" branch; the 9.1 `'backspace'` default
+    /// `indent,eol,start` contains `eol`, so the join fires on every key
+    /// that routes through ins_bs — `<BS>`, `<C-w>`, `<C-u>` — oracle D
+    /// probes: `2G0i<C-u><Esc>` on ['aaaa','bbbb'] → ['aaaabbbb']). Only
+    /// LINE 1 refuses (`ins_bs` beeps when `lnum == 1 && col == 0`), which
+    /// is where the round-30 no-join probes sat.
+    ///
+    /// `record` mirrors the two BS shapes: plain insert BS is a replayable
+    /// backspace in the `".` account (`iabc<BS><Esc>` → "abc<80>kb") and
+    /// shrinks the count-repeat text; the Replace-mode restore join and the
+    /// C-w/C-u joins consume no typed text, so they stay out of the account.
+    fn insert_join_previous_line(&mut self, ctx: &mut Ctx, record: bool) {
+        let at = self.cursor.offset;
+        // a Replace session's overwrite stack carries positions at/after the
+        // join point; the top entry is discarded to keep the rest
+        // position-consistent (same treatment the Replace BS join has)
+        if self.mode == Mode::Replace {
+            self.replace_overwritten.pop();
+        }
+        self.begin_edit();
+        self.edit_delete(ctx, at - 1..at);
+        self.cursor.offset = at - 1;
+        if record {
+            self.insert_session_text.push('\u{8}');
+            self.count_insert_backspace();
+        }
+        self.republish_search(ctx);
+        ctx.host.changed();
     }
 
     /// The shared C-w/C-u deletion stroke. Replace mode RESTORES: characters
@@ -964,13 +1003,6 @@ impl VimState {
             if i + 1 < segments.len() {
                 self.insert_backspace(ctx);
             }
-        }
-    }
-
-    /// Called when insert mode is left implicitly (host navigation etc.).
-    pub fn ensure_normal_mode(&mut self, ctx: &mut Ctx) {
-        if matches!(self.mode, Mode::Insert | Mode::Replace) {
-            self.exit_insert(ctx);
         }
     }
 }

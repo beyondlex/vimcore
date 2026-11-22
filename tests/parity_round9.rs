@@ -17,7 +17,11 @@ use vimcore::buffer::VimBuffer;
 fn gq_keeps_blank_lines_one_to_one() {
     let mut f = Fixture::new("\n\n\n");
     f.feed(["g", "g", "V", "G", "g", "q"]);
-    assert_eq!(f.buf.slice(0..f.buf.len()), "\n\n\n", "blank lines kept 1:1");
+    assert_eq!(
+        f.buf.slice(0..f.buf.len()),
+        "\n\n\n",
+        "blank lines kept 1:1"
+    );
 }
 
 /// vim 9.1 probe (tw=10, ["hello world foo bar baz qux","","","tail"]): after the paragraph
@@ -100,16 +104,17 @@ fn insert_tab_aligns_by_display_column_after_wide_chars() {
     assert_eq!(f.buf.slice(0..f.buf.len()), "中文    x");
 }
 
-// ---- 4. insert <C-w> line-start semantics (round 30 correction) + block session --
+// ---- 4. insert <C-w> line-start semantics (REVISED on the 2026-11 re-probe) --
 
-/// The round-30 typeahead re-probe overturned this round's original conclusion: vim 9.1's `i<C-w>`
-/// at the start of a line with nothing typed is a **no-op** ("delete the word before the cursor" --
-/// there is no character of this line before the cursor; the line join that `backspace=eol` allows
-/// only happens when the deletion really crosses the line start).
-/// Evidence: ['aaaa','bbbb'] with the cursor at (2,1), `i<C-w>x<Esc>` → ['aaaa','xbbbb']
-/// (bs default and bs=start agree). The engine clamps at the typing start point and matches.
+/// The 2026-11 PTY re-probe overturned the round-30 conclusion: vim 9.1's
+/// `i<C-w>` at the start of a line (line >= 2, nothing typed) takes the
+/// shared ins_bs "Delete newline!" branch and JOINS the rows — the
+/// `'backspace'` default `indent,eol,start` contains `eol`, and the
+/// round-30 no-join probes sat on LINE 1, where ins_bs unconditionally
+/// refuses (`lnum == 1 && col == 0` beeps). Evidence: ['aaaa','bbbb'],
+/// `2G0i<C-w>x<Esc>` → ['aaaaxbbbb'] (oracle D2).
 #[test]
-fn insert_ctrl_w_at_line_start_with_no_typed_text_is_noop() {
+fn insert_ctrl_w_at_line_start_joins_lines() {
     let mut f = Fixture::at("aaaa\nbbbb", 1, 0);
     f.feed(["i"]);
     f.feed_raw(vimcore::key::Key {
@@ -120,8 +125,8 @@ fn insert_ctrl_w_at_line_start_with_no_typed_text_is_noop() {
     f.feed(["<Esc>"]);
     assert_eq!(
         f.buf.slice(0..f.buf.len()),
-        "aaaa\nxbbbb",
-        "C-w with nothing typed at the line start does not join lines (vim 9.1 round 30 re-probe)"
+        "aaaaxbbbb",
+        "C-w at the line start joins with the row above (vim 9.1 PTY, 2026-11 re-probe)"
     );
 }
 
@@ -142,8 +147,9 @@ fn insert_ctrl_w_mid_line_stays_within_line() {
 
 /// <C-w> at the line start inside a block-insert session: with nothing typed it neither joins
 /// lines nor rings the bell (since round 30 this shape is a no-op -- it deletes no existing text
-/// and does not cross lines); hitting the join branch mid-line still refuses with a bell.
-/// Typed text is copied to both lines as usual.
+/// and does not cross lines); at the line start a block session cannot model
+/// the join — vim BEEPS and refuses (2026-11 PTY re-probe: `\x16 j I <C-w>`
+/// rings once, the rows stay separate, the typing still replicates).
 #[test]
 fn insert_ctrl_w_never_joins_lines_mid_block_session() {
     let mut f = Fixture::at("aaaa\nbbbb\ncccc", 0, 0);
@@ -153,9 +159,13 @@ fn insert_ctrl_w_never_joins_lines_mid_block_session() {
         modifiers: vimcore::key::Modifiers::ctrl(),
         kind: vimcore::key::KeyKind::Char('w'),
     });
-    // nothing typed at the line start: C-w is a no-op (no deletion, no bell; the old behavior
-    // took the join branch and rang)
-    assert_eq!(f.host.bells, bells_before, "C-w with nothing typed at the line start is a silent no-op");
+    // nothing typed at the line start: C-w cannot join a block session —
+    // vim beeps (the same refusal the block BS has) and deletes nothing
+    assert_eq!(
+        f.host.bells,
+        bells_before + 1,
+        "C-w at the line start in a block session beeps (PTY re-probe)"
+    );
     f.type_text("X");
     f.feed(["<Esc>"]);
     // the line structure stays three lines (no join), typing still copied to both lines
@@ -185,9 +195,17 @@ fn ex_substitute_records_changelist_on_substituted_line() {
     f.feed(["g", ";"]);
     // audit E8 (oracle w4): the first g; lands on the **most recent** change, i.e. line 1 of the
     // second substitution; only another press walks to the earlier line 3
-    assert_eq!(f.line(), 1, "g; returns to the most recent substituted line");
+    assert_eq!(
+        f.line(),
+        1,
+        "g; returns to the most recent substituted line"
+    );
     f.feed(["g", ";"]);
-    assert_eq!(f.line(), 3, "one more step reaches the earlier substituted line");
+    assert_eq!(
+        f.line(),
+        3,
+        "one more step reaches the earlier substituted line"
+    );
 }
 
 /// Same family for :d: the changelist / `.` mark records the line where the deletion happened (a
@@ -305,7 +323,10 @@ fn substitute_without_replacement_deletes_the_match() {
     }
     f.feed(["<CR>"]);
     assert_eq!(f.buf.slice(0..f.buf.len()), "\n");
-    assert_eq!(f.host.bells, 0, "no bell (the old behavior rang outright when the replacement was missing)");
+    assert_eq!(
+        f.host.bells, 0,
+        "no bell (the old behavior rang outright when the replacement was missing)"
+    );
 }
 
 /// vim 9.1 probe (a 2-line blockwise register put over a 3-line blockwise selection): the covered
@@ -319,13 +340,12 @@ fn block_put_with_short_register_leaves_exhausted_rows_empty() {
     assert_eq!(f.buf.slice(0..f.buf.len()), "aaaa\nbbbb\ncc\n");
 }
 
-/// `<C-u>` with nothing typed at the line start is a **no-op** -- the round-30 typeahead re-probe
-/// overturned this round's original join conclusion: in vim 9.1 there is no character of this line
-/// before the line start to delete (bs default and bs=start agree: ['aaaa','bbbb'] (2,1)
-/// `i<C-u>x<Esc>` → ['aaaa','xbbbb']). The engine's dead-end branch was removed along with it and
-/// now clamps at the line start.
+/// `<C-u>` with nothing typed at the line start JOINS the row above — the
+/// 2026-11 PTY re-probe overturned the round-30 no-join conclusion (same
+/// evidence as the C-w test above: the round-30 probes sat on LINE 1, where
+/// ins_bs refuses; oracle D1: `2G0i<C-u>x<Esc>` → ['aaaaxbbbb']).
 #[test]
-fn insert_ctrl_u_at_line_start_with_no_typed_text_is_noop() {
+fn insert_ctrl_u_at_line_start_joins_lines() {
     let mut f = Fixture::at("aaaa\nbbbb", 1, 0);
     f.feed(["i"]);
     f.feed_raw(vimcore::key::Key {
@@ -336,8 +356,8 @@ fn insert_ctrl_u_at_line_start_with_no_typed_text_is_noop() {
     f.feed(["<Esc>"]);
     assert_eq!(
         f.buf.slice(0..f.buf.len()),
-        "aaaa\nxbbbb",
-        "C-u with nothing typed at the line start does not join lines (vim 9.1 round 30 re-probe)"
+        "aaaaxbbbb",
+        "C-u at the line start joins with the row above (vim 9.1 PTY, 2026-11 re-probe)"
     );
 }
 

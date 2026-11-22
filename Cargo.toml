@@ -1,6 +1,6 @@
 [package]
 name = "vimcore"
-description = "A host-agnostic Vim engine: modes, motions, operators, text objects, registers, search and marks."
+description = "A host-agnostic Vim engine: modes, motions, operators, text objects, registers, search, marks, Ex commands, macros and a read-only pipeline."
 version = "0.5.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"

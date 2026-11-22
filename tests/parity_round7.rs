@@ -62,13 +62,22 @@ fn gv_restores_selection_after_visual_change() {
     f.feed(["escape"]);
     assert_eq!(f.buf.slice(0..f.buf.len()), "X beta\ngamma\n");
     f.feed(["g", "v"]);
-    let sel = f.vim.visual_selection().expect("gv should restore the selection");
+    let sel = f
+        .vim
+        .visual_selection()
+        .expect("gv should restore the selection");
     // the 9.1 oracle matrix (audit C12): the CHARWISE gv reselection is a
     // **reversed** selection -- the anchor on the last character, the cursor at
     // the start
-    assert_eq!(sel.0, 4, "the gv anchor = the last character of the original selection");
+    assert_eq!(
+        sel.0, 4,
+        "the gv anchor = the last character of the original selection"
+    );
     assert_eq!(sel.2, VisualKind::Char);
-    assert_eq!(sel.1, 0, "the gv cursor = the start of the original selection");
+    assert_eq!(
+        sel.1, 0,
+        "the gv cursor = the start of the original selection"
+    );
 }
 
 /// After the block insert `C-v jj I`, `gv` restores the original block. vim 9.1
@@ -81,12 +90,25 @@ fn gv_restores_block_after_block_insert() {
     f.feed(["escape"]);
     assert_eq!(f.buf.slice(0..f.buf.len()), "Zab\nZcd\nZef\n");
     f.feed(["g", "v"]);
-    let sel = f.vim.visual_selection().expect("gv should restore the block selection");
+    let sel = f
+        .vim
+        .visual_selection()
+        .expect("gv should restore the block selection");
     assert_eq!(sel.2, VisualKind::Block);
-    assert_eq!(sel.0, 0, "block start = the first cell of the original block (start of L0)");
-    // block gv puts the cursor back at the start of the block's last line (the
-    // cursor end follows the edit funnel to post-edit coordinates)
-    assert_eq!(sel.1, 6, "block end = the last cell of the original block (start of L2, pre-edit offset)");
+    assert_eq!(
+        sel.0, 0,
+        "block start = the first cell of the original block (start of L0)"
+    );
+    // block gv puts the cursor back at the start of the block's last line —
+    // the cursor end follows the edit funnel to POST-edit coordinates: byte
+    // 8 = line 3's start in "Zab\nZcd\nZef\n". The old pin (6) froze the
+    // pre-edit offset the funnels used to skip; the 2026-11 PTY oracle
+    // (`gv` after the insert, then `x`) shows vim restoring the block over
+    // the shifted Z cells with the cursor on line 3 col 1.
+    assert_eq!(
+        sel.1, 8,
+        "block end = the last cell of the original block, shifted with the edit"
+    );
 }
 
 // ---- 3. with hlsearch=false, cancelling the prompt must not leak highlights
@@ -147,7 +169,10 @@ fn escape_at_register_prefix_cancels_count() {
 fn sort_u_single_line_creates_no_undo_group() {
     let mut f = Fixture::new("hello\n");
     f.feed([":", "s", "o", "r", "t", " ", "u", "\n"]);
-    assert_eq!(f.host.group_count, 0, "a single-line :sort u changes nothing, so no undo group");
+    assert_eq!(
+        f.host.group_count, 0,
+        "a single-line :sort u changes nothing, so no undo group"
+    );
     f.feed(["x"]);
     assert_eq!(f.host.group_count, 1, "only x builds a group");
 }
@@ -194,7 +219,14 @@ fn ex_delete_stores_into_named_register() {
     let mut f = Fixture::new("one\ntwo\nthree\n");
     f.feed([":", "1", ",", "2", "d", " ", "a", "\n"]);
     assert_eq!(f.buf.slice(0..f.buf.len()), "three\n");
-    let reg = f.vim.registers.lock().unwrap().get('a').cloned().expect("register a should have content");
+    let reg = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('a')
+        .cloned()
+        .expect("register a should have content");
     assert_eq!(reg.text, "one\ntwo\n");
     assert!(matches!(
         reg.kind,
@@ -215,7 +247,14 @@ fn ex_delete_count_semantics_unchanged() {
         ":2d 3 deletes 3 lines starting from line 2"
     );
     // the deleted multi-line text lands in "1 (the numbered ring)
-    let reg = f.vim.registers.lock().unwrap().get('1').cloned().expect("a multi-line delete should go into \"1");
+    let reg = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('1')
+        .cloned()
+        .expect("a multi-line delete should go into \"1");
     assert_eq!(reg.text, "two\nthree\nfour\n");
 }
 
@@ -254,7 +293,10 @@ fn gn_cursor_lands_on_multibyte_match_start() {
         text.is_char_boundary(co),
         "after gn the cursor {co} must sit on a character boundary (text {text:?})"
     );
-    let sel = f.vim.visual_selection().expect("gn should enter visual mode");
+    let sel = f
+        .vim
+        .visual_selection()
+        .expect("gn should enter visual mode");
     assert_eq!(sel.0, 4, "selection start = the start of 中");
 }
 

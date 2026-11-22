@@ -579,19 +579,16 @@ impl Motion {
                     !vim.search.forward
                 };
                 match search::jump_to_match(vim, buf, dir, count) {
-                    Some(o) => {
+                    Some(landing) => {
+                        let o = landing.offset;
+                        // the wrap feedback: vim's do_search shows "search
+                        // hit BOTTOM, continuing at TOP" and beeps (PTY n1)
+                        if landing.wrapped {
+                            search::report_wrap(ctx.host, dir);
+                        }
                         // re-publish the matches: after Esc dismissed the
                         // highlights (`:noh` semantics) `n`/`N` re-arms them
-                        if vim.options.hlsearch {
-                            let current = vim
-                                .search
-                                .last_matches
-                                .iter()
-                                .find(|m| m.start == o)
-                                .cloned();
-                            ctx.host
-                                .set_search_highlights(&vim.search.last_matches, current);
-                        }
+                        search::publish_current_match(vim, ctx.host, o);
                         // a remembered offset (`/pat/e+2`) re-applies on
                         // EVERY repeat, like vim (`:h search-offset` — the
                         // field doc promised it; audit F3)
@@ -616,7 +613,15 @@ impl Motion {
                     return MotionResult::stuck(vim.cursor.offset);
                 }
                 match search::jump_to_match(vim, buf, forward, count) {
-                    Some(o) => MotionResult::new(o, MotionKind::Exclusive),
+                    Some(landing) => {
+                        // the wrap bell rides with `*`/`#` too (PTY F3: `*`
+                        // wrapping back to the containing match shows the
+                        // BOTTOM/TOP message and beeps)
+                        if landing.wrapped {
+                            search::report_wrap(ctx.host, forward);
+                        }
+                        MotionResult::new(landing.offset, MotionKind::Exclusive)
+                    }
                     None => MotionResult::stuck(vim.cursor.offset),
                 }
             }

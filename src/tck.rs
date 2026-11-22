@@ -1,5 +1,7 @@
 //! Host contract tests (TCK) — the executable form of the pitfall checklist
-//! in INTEGRATION.md.
+//! (INTEGRATION.md lives in the host integration repos — gpui_vim,
+//! crossterm_vim, alacer — not in this crate; the README's TCK section is
+//! the in-crate entry point).
 //!
 //! Each function is a contract the host must satisfy. The host calls them on
 //! its own buffer / host implementations (usually `.unwrap()` inside

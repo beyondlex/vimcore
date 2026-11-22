@@ -2,6 +2,12 @@
 
 > 本文件刻意保留中文：它是内部执行手册，已列入 Cargo.toml `exclude`，不随 crate 发布。
 
+> **状态（2026-11 更新）**：vimcore 侧已执行完毕（§9/§10 的收尾记录）——本仓库的
+> 注释、文档、断言消息已是英文，仅 L4 CJK 测试数据与 `.cjk-allow` 白名单按计划保留。
+> 其余三个仓库（alacer、gpui_vim、crossterm_vim）仍按本手册执行。
+> 注：§4.0 表中「PLAN_READONLY.md 保留并翻译」的条目已过时——该文件后于计划被删除
+> （NOTES.md 只读管线一节有其归档记录）。
+
 覆盖 4 个仓库：`vimcore`（底座）、`alacer`、`gpui_vim`、`crossterm_vim`。
 执行手册，不是提案。
 

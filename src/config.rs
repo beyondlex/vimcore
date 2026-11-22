@@ -8,13 +8,19 @@ use crate::keymap::ModeClass;
 use std::path::PathBuf;
 
 /// One `set` item. `On`/`Off`/`Toggle` are booleans; `Value` is `name=value`;
-/// `Reset` is the `name&` default-reset form.
+/// `Arithmetic` is the `name+=`/`-=`/`^=` operator form (apply computes on
+/// the current value); `Reset` is the `name&` default-reset form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setting {
     On(String),
     Off(String),
     Toggle(String),
     Value(String, String),
+    Arithmetic {
+        name: String,
+        op: char,
+        operand: String,
+    },
     Reset(String),
 }
 
@@ -137,30 +143,47 @@ pub fn parse(text: &str) -> Config {
                 // and a leading `no` is only negation when the remainder names
                 // a real boolean option — otherwise `set number` would parse
                 // as `Off("mber")`.
-                let setting = if let Some((name, value)) = arg.split_once('=') {
-                    Setting::Value(name.to_owned(), value.to_owned())
-                } else if let Some(name) = arg.strip_suffix('!') {
-                    Setting::Toggle(name.to_owned())
-                } else if let Some(name) = arg
-                    .strip_suffix("&vim")
-                    .or_else(|| arg.strip_suffix("&vi"))
-                    .or_else(|| arg.strip_suffix('&'))
-                {
-                    // `set ts&` resets to the default (ex_set parity)
-                    Setting::Reset(name.to_owned())
-                } else if arg.ends_with('?') {
-                    // a query (`set ic?`) DISPLAYS a value; a config file has
-                    // no message channel, so the token is dropped quietly
-                    // instead of becoming a garbage On("ts?") setting
-                    continue;
-                } else if let Some(name) = arg
-                    .strip_prefix("no")
-                    .filter(|n| crate::options::is_bool_option(n))
-                {
-                    Setting::Off(name.to_owned())
-                } else {
-                    Setting::On(arg.to_owned())
-                };
+                let setting =
+                    if let Some((name, op, operand)) = crate::options::split_set_operator(arg) {
+                        // `set ts+=4` — the operator forms used to split into
+                        // Value("ts+", "4") and silently land in `ignored`
+                        Setting::Arithmetic {
+                            name: name.to_owned(),
+                            op,
+                            operand: operand.to_owned(),
+                        }
+                    } else if let Some((name, value)) = arg.split_once('=') {
+                        Setting::Value(name.to_owned(), value.to_owned())
+                    } else if let Some(name) = arg.strip_suffix('!') {
+                        Setting::Toggle(name.to_owned())
+                    } else if let Some(name) = arg
+                        .strip_suffix("&vim")
+                        .or_else(|| arg.strip_suffix("&vi"))
+                        .or_else(|| arg.strip_suffix('&'))
+                    {
+                        // `set ts&` resets to the default (ex_set parity)
+                        Setting::Reset(name.to_owned())
+                    } else if arg.ends_with('?') {
+                        // a query (`set ic?`) DISPLAYS a value; a config file has
+                        // no message channel, so the token is dropped quietly
+                        // instead of becoming a garbage On("ts?") setting
+                        continue;
+                    } else if let Some(name) = arg
+                        .strip_prefix("no")
+                        .filter(|n| crate::options::is_bool_option(n))
+                    {
+                        Setting::Off(name.to_owned())
+                    } else if let Some(name) = arg
+                        .strip_prefix("inv")
+                        .filter(|n| crate::options::is_bool_option(n))
+                    {
+                        // `set invic` toggles — the runtime `:set inv{name}`
+                        // spelling (the rc parser only had `no`, so invic
+                        // silently landed in `ignored`)
+                        Setting::Toggle(name.to_owned())
+                    } else {
+                        Setting::On(arg.to_owned())
+                    };
                 config.settings.push(setting);
             }
             continue;

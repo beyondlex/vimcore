@@ -62,7 +62,8 @@ pub struct SearchOffset {
 pub enum OffsetAnchor {
     /// `s`/`b`: start of the match
     Start,
-    /// `e`: the match's EXCLUSIVE end byte
+    /// `e`: the match's LAST CHARACTER (`m.end - 1` — vim parks the cursor
+    /// ON the final char; the exclusive end byte itself is one past it)
     End,
 }
 
@@ -95,16 +96,13 @@ pub fn parse_search_offset(spec: &str) -> Option<SearchOffset> {
     let mut char_shift = 0i64;
     let mut line_shift = 0i64;
     match anchor {
-        Some(a) => {
+        Some(_) => {
             char_shift = if digits.is_empty() {
                 if rest.is_empty() {
-                    // bare letter: `e` parks ON the match's last char
-                    // (exclusive end - 1); `b`/`s` at the start
-                    if a == OffsetAnchor::End {
-                        -1
-                    } else {
-                        0
-                    }
+                    // bare letter: `e` parks ON the match's last char (the
+                    // exclusive end byte minus one — the offset_target side
+                    // does the -1); `b`/`s` at the start
+                    0
                 } else {
                     // a bare sign counts one char
                     sign
@@ -200,6 +198,34 @@ pub fn clear_highlights(vim: &mut VimState, ctx: &mut Ctx) {
     ctx.host.set_search_highlights(&[], None);
 }
 
+/// Re-publish the hlsearch match set with the match at `start` marked as the
+/// CURRENT one — the shared tail of `n`/`N` (which re-arms highlights after a
+/// `:noh`) and the prompt-executed jumps. With 'hlsearch' off the host gets
+/// the empty set (nothing to mark).
+pub fn publish_current_match(vim: &VimState, host: &mut dyn crate::host::VimHost, start: usize) {
+    if vim.options.hlsearch {
+        let current = vim
+            .search
+            .last_matches
+            .iter()
+            .find(|m| m.start == start)
+            .cloned();
+        host.set_search_highlights(&vim.search.last_matches, current);
+    } else {
+        host.set_search_highlights(&[], None);
+    }
+}
+
+/// The result of a search jump: the landing byte plus whether the accepted
+/// scan WRAPPED (`search hit BOTTOM, continuing at TOP`) — the wrap feedback
+/// rides with the landing so every caller (`n`/`N`, `*`/`#`, the `/`/`?`
+/// prompts) reports it the way vim's do_search does (PTY probe n1: a wrapping
+/// `n` shows the message AND beeps).
+pub struct SearchLanding {
+    pub offset: usize,
+    pub wrapped: bool,
+}
+
 /// `n` / `N`: move to the next match in `forward` direction (already flipped
 /// by the caller for `N`). Also used after `*` and the `/`/`?` prompts.
 ///
@@ -209,13 +235,15 @@ pub fn clear_highlights(vim: &mut VimState, ctx: &mut Ctx) {
 /// strictly ADVANCES the cursor (`/foo` from a match start skips to the
 /// next match — landing == origin doesn't count; `/foo/e` accepts the
 /// cursor's own match because the `e` anchor moves it to the match end).
-/// The scan wraps (`wrapscan`), and `count` counts accepted landings.
+/// The scan wraps (`wrapscan`) — an accepted wrap is the one case a landing
+/// may sit at/behind the origin, and it beeps like vim (probes n1/F3) —
+/// and `count` counts accepted landings.
 pub fn jump_to_match(
     vim: &mut VimState,
     buf: &dyn VimBuffer,
     forward: bool,
     count: usize,
-) -> Option<usize> {
+) -> Option<SearchLanding> {
     let pattern = vim.search.pattern.clone()?;
     // The full-buffer scan runs only when the text changed since the matches
     // were computed; a run of `n`/`N` keystrokes walks the cached list, which
@@ -265,6 +293,7 @@ pub fn jump_to_match(
     let want = count.max(1);
     let mut accepted = 0usize;
     let mut last_accepted: Option<usize> = None;
+    let mut any_wrap = false;
     // one full wrap is enough: a second pass re-tests the same candidates
     for pass in 0..passes {
         let step_base = pass * len;
@@ -302,16 +331,35 @@ pub fn jump_to_match(
                 continue;
             }
             accepted += 1;
+            any_wrap |= wrapped;
             last_accepted = Some(m.start);
             if accepted >= want {
-                return Some(m.start);
+                return Some(SearchLanding {
+                    offset: m.start,
+                    wrapped: any_wrap,
+                });
             }
             // count repeats are SEQUENTIAL searches: the next acceptance is
             // measured from the landing just accepted
             origin = landing;
         }
     }
-    last_accepted
+    last_accepted.map(|offset| SearchLanding {
+        offset,
+        wrapped: any_wrap,
+    })
+}
+
+/// vim's wrap feedback for a search jump: the message plus the wrap bell
+/// (PTY probes n1/F3: a wrapping `n`/`*` shows "search hit BOTTOM,
+/// continuing at TOP" AND beeps).
+pub fn report_wrap(host: &mut dyn crate::host::VimHost, forward: bool) {
+    if forward {
+        host.status_message("search hit BOTTOM, continuing at TOP");
+    } else {
+        host.status_message("search hit TOP, continuing at BOTTOM");
+    }
+    host.bell();
 }
 
 /// Compute where a search offset lands: anchor at the match start/end, add
@@ -322,7 +370,13 @@ pub fn offset_target(vim: &VimState, buf: &dyn VimBuffer, offset: &SearchOffset)
     let m = vim.search.last_found_match.clone()?;
     let anchor = match offset.anchor {
         OffsetAnchor::Start => m.start,
-        OffsetAnchor::End => m.end,
+        // `e` anchors on the match's LAST character, not the exclusive end
+        // byte — `:h search-offset` "e" = cursor on the final char, and the
+        // `e±N` arithmetic counts from there (9.1 probes: `/world/e+2` lands
+        // on the match's last byte +2, NOT exclusive-end +2; bare `e` and
+        // `e+0` agree, which the old exclusive-end base + bare-`e`-=-1 pairing
+        // only masked for the bare form)
+        OffsetAnchor::End => m.end.saturating_sub(1),
     };
     if offset.line_shift != 0 {
         let line = buf.offset_to_line(m.start) as i64 + offset.line_shift;
@@ -349,13 +403,17 @@ pub fn apply_search_offset(vim: &mut VimState, buf: &dyn VimBuffer, offset: &Sea
     }
 }
 
-/// `*` / `#`: search for the text at the cursor. Vim's fallback chain
-/// (probe 9.1, round 14): the WORD under the cursor → the first non-blank
-/// char after it on the line, taken LITERALLY (cursor on `!` searches the
-/// escaped `!` — the old code scanned only for word chars, so a line of
-/// `foo !` fell through to the stale-pattern bell). Returns false when the
-/// line offers nothing (whitespace only) — the caller must not jump with a
-/// stale pattern.
+/// `*` / `#`: search for the text at the cursor. Vim's ident probe
+/// (find_ident_at_pos, `:h cpo-#`-independent two-pass shape, 9.1 probed):
+/// pass 1 takes the WORD under the cursor, or — when the cursor is on
+/// punctuation — the first word AHEAD on the line (`*` on the `!` of
+/// `foo !!! bar` searches `\<bar\>`, jumping to bar). Pass 2, only when the
+/// line offers no word ahead, takes the run of NON-BLANK text from the
+/// first non-blank (`foo !!!` searches `!!!`, not the single `!` — the old
+/// single-char literal read round 14's `foo !` probe, where run and char
+/// coincide, and missed the run shapes). Returns false when the line offers
+/// nothing (whitespace only) — the caller must not jump with a stale
+/// pattern.
 ///
 /// `whole_word` selects between `*` (`\bword\b`) and `g*` (`g#`: the same
 /// word as a SUBSTRING pattern — `:h g*`, audit F2; the old keys degraded
@@ -374,48 +432,64 @@ pub fn search_word_under_cursor(
     // after `*`, `n` lands on the match START). The `/` prompt path
     // re-assigns the offset itself, so only this entry point clears it.
     vim.search.offset = None;
-    // not on a word char: scan forward to the next NON-BLANK within this
-    // line. Continuation chars (combining marks) count as blank here —
-    // they are invisible cluster tails (glued to the blank behind them on
-    // a whitespace-only line) and searching for one parks the cursor
-    // mid-cluster
-    let offset = if !matches!(buf.char_at(offset), Some(c) if is_word_char(c)) {
-        let line_end = buf.line_end(buf.offset_to_line(offset));
+    let line_end = buf.line_end(buf.offset_to_line(offset));
+    // pass 1: the word at the cursor, else the first word char ahead on the
+    // line. Continuation chars (combining marks) never start the probe —
+    // they are invisible cluster tails and searching for one parks the
+    // cursor mid-cluster
+    let mut probe = None;
+    if matches!(buf.char_at(offset), Some(c) if is_word_char(c)) {
+        probe = Some(offset);
+    } else {
         let mut o = offset;
-        while o < line_end
-            && matches!(buf.char_at(o), Some(c) if c.is_whitespace() || c == '\u{200D}' || crate::buffer::char_display_width(c) == 0)
-        {
+        while o < line_end {
+            if matches!(buf.char_at(o), Some(c) if is_word_char(c)) {
+                probe = Some(o);
+                break;
+            }
             o += buf.char_at(o).map(|c| c.len_utf8()).unwrap_or(1);
         }
-        o
-    } else {
-        offset
+    }
+    if let Some(o) = probe {
+        if let Some((start, end)) = word_bounds_at(buf, o) {
+            let literal = buf.slice(start..end);
+            if !literal.is_empty() {
+                let escaped = regex::escape(&literal);
+                let pattern = if whole_word {
+                    format!(r"\b{escaped}\b")
+                } else {
+                    escaped
+                };
+                set_pattern_inner(vim, buf, host, pattern, forward);
+                return true;
+            }
+        }
+    }
+    // pass 2: no word anywhere ahead — the first non-blank run on the line,
+    // taken LITERALLY (no word boundaries; `!!!` searches as a whole)
+    let mut o = offset;
+    while o < line_end
+        && matches!(buf.char_at(o), Some(c) if c.is_whitespace() || c == '\u{200D}' || crate::buffer::char_display_width(c) == 0)
+    {
+        o += buf.char_at(o).map(|c| c.len_utf8()).unwrap_or(1);
+    }
+    if o >= line_end {
+        return false;
+    }
+    let run_end = {
+        let mut e = o;
+        while e < line_end && matches!(buf.char_at(e), Some(c) if !c.is_whitespace()) {
+            e += buf.char_at(e).map(|c| c.len_utf8()).unwrap_or(1);
+        }
+        e
     };
-    // a word char at the probe: whole-word pattern, like vim's `*`
-    if let Some((start, end)) = word_bounds_at(buf, offset) {
-        let literal = buf.slice(start..end);
-        if literal.is_empty() {
-            return false;
-        }
-        let escaped = regex::escape(&literal);
-        let pattern = if whole_word {
-            format!(r"\b{escaped}\b")
-        } else {
-            escaped
-        };
-        set_pattern_inner(vim, buf, host, pattern, forward);
-        return true;
+    let literal = buf.slice(o..run_end);
+    if literal.is_empty() {
+        return false;
     }
-    // a non-word, non-blank char: search it literally (no word boundaries —
-    // vim's pattern for `*` on `!` is just the escaped char)
-    match buf.char_at(offset) {
-        Some(c) if !c.is_whitespace() => {
-            let pattern = regex::escape(&c.to_string());
-            set_pattern_inner(vim, buf, host, pattern, forward);
-            true
-        }
-        _ => false,
-    }
+    let pattern = regex::escape(&literal);
+    set_pattern_inner(vim, buf, host, pattern, forward);
+    true
 }
 
 /// Word bounds around `offset` (the run of word chars containing it).

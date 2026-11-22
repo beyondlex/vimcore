@@ -209,7 +209,10 @@ impl Registers {
         kind: RegisterKind,
         unnamed_new_piece: bool,
     ) {
-        self.write_gen += 1;
+        // the generation tick lives BEHIND the blackhole guard: `"_x` writes
+        // nothing, so it must not invalidate the macro=register sync marks
+        // (a bumped write_gen silently demoted the next `@a` from the
+        // lossless key cache to a text re-parse)
         let register = Register {
             text: text.clone(),
             kind,
@@ -217,6 +220,7 @@ impl Registers {
         if name == BLACKHOLE {
             return;
         }
+        self.write_gen += 1;
         if name == UNNAMED {
             self.last = Some(register);
             return;
@@ -335,13 +339,19 @@ impl Registers {
             // though store_ext silently dropped the blackhole slot itself.
             Some(BLACKHOLE) => {}
             Some(name) => {
-                if use_reg_one {
+                // the ring shift condition is INDEPENDENT of the explicit
+                // register name (vim op_delete: `MLINE || line_count > 1 ||
+                // use_reg_one` — ops.c:870-881); only the `"-` small-delete
+                // write is gated on `regname == NUL` (ops.c:885-898). The old
+                // code shifted only for use_reg_one motions, so `"add`
+                // skipped `"1` entirely (oracle: `"add` → @1 + @a; `"bdd`
+                // twice → @2 = first line, @1 = second).
+                let big = kind == RegisterKind::Linewise || text.contains('\n');
+                if big || use_reg_one {
                     self.shift_numbered_ring();
                     self.store('1', text.clone(), kind);
-                    self.store_ext(name, text, kind, true);
-                } else {
-                    self.store_ext(name, text, kind, true);
                 }
+                self.store_ext(name, text, kind, true);
             }
             None => {
                 let multi_line = text.contains('\n');

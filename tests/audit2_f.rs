@@ -24,8 +24,16 @@ use common::Fixture;
 fn f1_gd_unbound_arms_delete_operator() {
     let mut f = Fixture::at("int x;\nuse x here\n", 1, 4);
     f.feed(["g", "d", "x"]);
-    assert_eq!(f.cursor(), 4, "gd must jump to the declaration (line0 col4)");
-    assert_eq!(f.text(), "int ;\nuse x here\n", "x then deletes the declared 'x'");
+    assert_eq!(
+        f.cursor(),
+        4,
+        "gd must jump to the declaration (line0 col4)"
+    );
+    assert_eq!(
+        f.text(),
+        "int ;\nuse x here\n",
+        "x then deletes the declared 'x'"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -44,7 +52,11 @@ fn f1_gd_unbound_arms_delete_operator() {
 fn f2_gstar_ghash_missing_degrade_to_whole_word() {
     let mut f = Fixture::at("foo bar\nfoofoo\nfoo\n", 0, 0);
     f.feed(["g", "*"]);
-    assert_eq!(f.cursor(), 8, "g* searches the substring 'foo' (no word bounds)");
+    assert_eq!(
+        f.cursor(),
+        8,
+        "g* searches the substring 'foo' (no word bounds)"
+    );
     assert_eq!(f.host.bells, 0, "g* is a real command, not a trie miss");
 
     let mut g = Fixture::at("foofoo\nfoo bar\n", 1, 0);
@@ -95,7 +107,11 @@ fn f4_operator_visual_search_ignore_offsets() {
 
     let mut v = Fixture::at("x foo y\n", 0, 0);
     v.feed(["v", "/", "f", "o", "o", "/", "e", "<CR>"]);
-    assert_eq!(v.cursor(), 4, "v/pat/e extends the selection to the match end");
+    assert_eq!(
+        v.cursor(),
+        4,
+        "v/pat/e extends the selection to the match end"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -103,10 +119,13 @@ fn f4_operator_visual_search_ignore_offsets() {
 //         a "character shift"
 //
 // Repro: buffer "aaaaaaaaaa\nbbbbbbbbbb\nccc foo\ndddddddddd\neeeeeeeeee\n",
-//       (0,0), line-start offsets L1=0 L2=11 L3=22 L4=30 L5=41, match "foo" at (3,5..8).
+//       (0,0), line-start offsets L1=0 L2=11 L3=22 L4=29 L5=40, match "foo" at (3,5..8).
 // vim 9.1 (oracle, verified one by one): the [±N] after s/b/e is a **character** shift —
 //   /foo/b2  → (3,7)  = offset 28 (start + 2 chars)
-//   /foo/e2  → (4,2)  = offset 31 (word end + 2 chars, crossing lines)
+//   /foo/e2  → (4,2)  = offset 30 (last char + 2: the `e` anchor sits ON the
+//              match's final character, line3 col7 = 28, not on the
+//              exclusive end byte 29 — re-probed 2026-11; the old pin 31
+//              disagreed with its own "(4,2)" note)
 //   /foo/s-2 → (3,3)  = offset 24 (start - 2 chars)
 // Engine: parse_search_offset treats N as line_shift and pins the column at the anchor —
 //   b2 → 45, e2 → 47, s-2 → 4, landing on entirely wrong lines.
@@ -120,7 +139,7 @@ fn f5_offset_sbe_count_is_chars_not_lines() {
 
     let mut g = Fixture::at(buf, 0, 0);
     g.feed(["/", "f", "o", "o", "/", "e", "2", "<CR>"]);
-    assert_eq!(g.cursor(), 31, "/foo/e2 = end + 2 chars (line4 col2)");
+    assert_eq!(g.cursor(), 30, "/foo/e2 = last char + 2 (line4 col2)");
 
     let mut h = Fixture::at(buf, 0, 0);
     h.feed(["/", "f", "o", "o", "/", "s", "-", "2", "<CR>"]);
@@ -140,7 +159,11 @@ fn f5_offset_sbe_count_is_chars_not_lines() {
 fn f6_line_offset_lands_column1() {
     let mut f = Fixture::at("x foo y\n    ind\nzzz\n", 0, 0);
     f.feed(["/", "f", "o", "o", "/", "+", "1", "<CR>"]);
-    assert_eq!(f.cursor(), 8, "/pat/+1 lands in column 1 of the shifted line");
+    assert_eq!(
+        f.cursor(),
+        8,
+        "/pat/+1 lands in column 1 of the shifted line"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -156,7 +179,11 @@ fn f6_line_offset_lands_column1() {
 fn f7_tab_counts_one_cell_in_column_math() {
     let mut f = Fixture::at("a\tb\nefg\n", 0, 0);
     f.feed(["4", "|", "x"]);
-    assert_eq!(f.text(), "ab\nefg\n", "4| parks on the tab; x deletes the whole tab");
+    assert_eq!(
+        f.text(),
+        "ab\nefg\n",
+        "4| parks on the tab; x deletes the whole tab"
+    );
     assert_eq!(f.cursor(), 1, "cursor rests on 'b' after deleting the tab");
 }
 
@@ -216,7 +243,11 @@ fn f9_ex_range_address_rejects_offset_tail() {
 fn f10_linewise_put_into_emptied_buffer_loses_final_newline() {
     let mut f = Fixture::at("abc\n", 0, 0);
     f.feed(["d", "d", "p"]);
-    assert_eq!(f.text(), "\nabc\n", "ddp on a single-line buffer keeps the EOL");
+    assert_eq!(
+        f.text(),
+        "\nabc\n",
+        "ddp on a single-line buffer keeps the EOL"
+    );
 
     let mut g = Fixture::at("abc\n", 0, 0);
     g.feed(["d", "d", "P"]);

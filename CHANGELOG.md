@@ -10,6 +10,27 @@ and the version numbers match `Cargo.toml`.
 
 ## [Unreleased]
 
+### Removed
+
+- **`VimState::debug_*` (8 methods), `objects::resolve_alias`,
+  `VimState::ensure_normal_mode` and `VimState::registers_snapshot` are
+  gone** — zero callers in this crate, the test suites and all three host
+  repos (`debug_mark`/`debug_reg_mark` were exact duplicates). Hosts that
+  read marks should use `vim.marks.get(name)`.
+
+### Added
+
+- **`VimState::pending_timeout_ro(&mut CtxRo)`** — the read-only pipeline can
+  settle a held mapping prefix on the host's `'timeoutlen'` timer (before,
+  a viewing host could only `drop_pending_prefix`, losing the key vim
+  executes on the timeout). Same adapter shape as `handle_key_ro`.
+- **`:set` operator forms and numeric literals** — `ts+=4` / `ts-=2` /
+  `ts^=8` (the operand is a full signed vim number: `ts+=-2` subtracts,
+  `ts^=0x2` multiplies by 2), hex/octal/binary literals (`ts=0x10` → 16,
+  `ts=010` → 8, `ts=09` → 9 decimal fallback, `ts=0b101` → 5). Errors quote
+  the whole argument like vim (`E487: Argument must be positive: ts-=10`).
+  The rc parser routes the same shapes and gained the `inv{name}` spelling.
+
 ### Changed
 
 - **`objects::range` takes an `ignorecase: bool`** — tag objects (`it`/`at`) follow
@@ -19,6 +40,39 @@ and the version numbers match `Cargo.toml`.
   queue** instead of overwriting it (the field's documented queue invariant —
   an overwrite dropped chars a mapping prefix parked earlier). `None` still
   clears.
+
+### Behavior (2026-11 review pass #3, 2026-11-23; PTY-oracle-evidenced, pinned in `tests/review_pass3.rs`)
+
+- `i(`/`i{` cross-line inner-block shapes rewritten to vim's `current_block`
+  (start skips the line break after an open bracket at line end; the close's
+  leading indent arms `sol`; the sol end takes the column-1 adjustment —
+  `di(` on `x = (foo`+`)` deletes "foo" with rows surviving, on
+  `(`+`foo`+`)` removes the middle line).
+- `/pat/e±N` anchors on the match's LAST character (`e+2`/`e-2` counted from
+  the exclusive end before — the bare `e` form masked the off-by-one).
+- `"add`-style explicit-register big deletes shift the numbered ring
+  (`"1`-`"9`) like vim; only the small-delete `"-` write is name-gated.
+- `d)`/`d*` set op_delete's use_reg_one (they now write @1 AND @-).
+- `*`/`#` use vim's two-pass ident probe: the first WORD ahead on the line
+  wins over punctuation; the no-word fallback takes the whole non-blank run.
+- Insert-mode `<C-w>`/`<C-u>` at a line >= 2 start JOIN the row above (the
+  shared ins_bs branch; the round-30 no-join pins sat on line 1 and are
+  corrected). Block-insert strokes beep instead of joining.
+- Search-jump wraps show "search hit BOTTOM, continuing at TOP" and beep
+  (for `n`/`N`, `*`/`#` and the `/`/`?` prompt jumps).
+- A `"{reg}` prefix typed before or during visual mode reaches the visual
+  operator (`"+Vjd` writes the host clipboard; the prefix used to be cleared
+  on entering visual and on every visual motion).
+- Visual `<C-o>` beeps and keeps the selection (the old "exits to Normal"
+  recording was probe contamination).
+- Undo/redo mark-restore pairing is directional and killed by fresh edits
+  (`ma dd u u` restores the older batch; a stale batch no longer replays).
+- Block/linewise `gv` cursor ends shift with edits (`pending_visual_cursor`
+  rides the three edit funnels as its doc always claimed).
+- Blockwise `d`/`c` mirror `"+` into the host clipboard (their D/C/yank
+  siblings already did).
+- `"_` blackhole stores no longer bump the register write generation
+  (macro replay keeps the lossless key path).
 
 ### Behavior (2026-11 review pass #2, 2026-11-16; oracle-evidenced, pinned in `tests/review_regressions.rs`)
 

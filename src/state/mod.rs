@@ -29,6 +29,8 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
+mod number;
+
 /// Buffer + host pair threaded through all engine calls.
 pub struct Ctx<'a> {
     pub buf: &'a mut dyn VimBufferMut,
@@ -432,7 +434,8 @@ pub struct VimState {
     /// The pre-edit cursor at the moment pending_visual_marks was stored
     /// (audit C12/C13 — gv's cursor end takes the operator's position at
     /// ENTRY; the edit funnels adjust it along the lines to post-edit
-    /// coordinates).
+    /// coordinates — the funnels USED to skip this field despite the doc,
+    /// stranding the block/linewise `gv` cursor end at a stale byte).
     pub(crate) pending_visual_cursor: Option<usize>,
     /// Per-register sync marks for the macro=register unification (audit
     /// D4): a register write newer than the mark re-parses the macro from
@@ -442,7 +445,19 @@ pub struct VimState {
     /// REDO: vim UNSETS those marks when the deletion is redone
     /// (oracle: `ma dd u <C-r>` → getpos("'a") = 0,0) and restores them
     /// again on the next undo (getpos = 1,3).
+    ///
+    /// The batch is DIRECTIONAL: `pending_restore_from_redo` says which step
+    /// produced it (false = parked by an UNDO, the next redo may unset it;
+    /// true = parked by a REDO, the next undo may restore it). A step in the
+    /// OTHER direction ignores a stale batch and pops the log instead — the
+    /// old unconditional take() made `ma dd u u` re-restore the same batch
+    /// instead of the older edit's marks, and `ma dd u <C-r> mb dd u`
+    /// restored batch 1 at batch 2's undo. A NEW edit kills the pairing
+    /// outright (open_undo_group), like vim killing the redo chain.
     pending_restore: Option<Vec<(char, usize)>>,
+    /// Which step parked `pending_restore` (see its doc). Meaningless when
+    /// `pending_restore` is None.
+    pending_restore_from_redo: bool,
     /// Byte offset of the group's first edit — the undo cursor hint
     /// (audit D9). Set by the edit funnels; None = fall back to the cursor.
     /// The OFFSET itself (not its line start) so a normal-mode edit keeps
@@ -669,6 +684,7 @@ impl VimState {
             pending_visual_cursor: None,
             macro_sync_gen: HashMap::new(),
             pending_restore: None,
+            pending_restore_from_redo: false,
             undo_hint_offset: None,
             replay_error: false,
             expr_prompt_insert_origin: false,
@@ -734,12 +750,6 @@ impl VimState {
             registers: Arc::clone(&self.registers),
             macros: Arc::clone(&self.macros),
         }
-    }
-
-    /// A snapshot clone of the register file (status UIs that must not hold
-    /// the lock while rendering).
-    pub fn registers_snapshot(&self) -> Registers {
-        self.regs().clone()
     }
 
     pub fn mode(&self) -> Mode {
@@ -1165,6 +1175,25 @@ impl VimState {
         self.run_pipeline(ctx)
     }
 
+    /// [`pending_timeout`] for the READ-ONLY pipeline: a viewing host owns a
+    /// `CtxRo`, but `has_pending_prefix` still goes true on it — without
+    /// this entry the held prefix could only be DISCARDED
+    /// (`drop_pending_prefix`), losing the key vim executes when the
+    /// timeout expires. Same adapter shape as `handle_key_ro`.
+    pub fn pending_timeout_ro(&mut self, ctx: &mut CtxRo) -> KeyResult {
+        let was_modifiable = self.modifiable;
+        self.modifiable = false;
+        let mut buf = crate::buffer::RoBuffer::new(ctx.buf);
+        let mut host = crate::host::RoHost::new(&mut *ctx.host);
+        let mut inner = Ctx {
+            buf: &mut buf,
+            host: &mut host,
+        };
+        let result = self.pending_timeout(&mut inner);
+        self.modifiable = was_modifiable;
+        result
+    }
+
     /// Discard the held keys WITHOUT replaying them (vim discards pending
     /// input when the focus leaves a window). The host's cancel path —
     /// session end, pane switch, blur; a `'timeoutlen'` timer that should
@@ -1179,6 +1208,18 @@ impl VimState {
         self.no_remap_left = 0;
         self.expansion_keys_left = 0;
         self.expanding_mapping = false;
+    }
+
+    /// The replay teardown shared by the pipeline's three exit paths (the
+    /// runaway breaker, the `replay_error` abort and the queue-drain end):
+    /// kill the replay state so no stale flag leaks into later keystrokes.
+    /// The per-site extras (queue clears, recording reset, republish) stay
+    /// at the call sites — they differ deliberately.
+    fn stop_replay(&mut self) {
+        self.replaying = false;
+        self.replay_records = false;
+        self.replay_texts.clear();
+        self.reg_executing = None;
     }
 
     /// The pending-keys walk shared by [`VimState::handle_key`] and
@@ -1200,10 +1241,7 @@ impl VimState {
                 self.expansion_keys_left = 0;
                 self.reset_pending();
                 self.discard_change_record();
-                self.replaying = false;
-                self.replay_records = false;
-                self.replay_texts.clear();
-                self.reg_executing = None;
+                self.stop_replay();
                 return KeyResult::Consumed;
             }
 
@@ -1276,10 +1314,7 @@ impl VimState {
                 // dropped (audit D2)
                 self.replay_error = false;
                 self.pending_keys.clear();
-                self.replaying = false;
-                self.replay_records = false;
-                self.replay_texts.clear();
-                self.reg_executing = None;
+                self.stop_replay();
                 self.recording.clear();
                 self.recording_mutated = false;
                 // the aborted keys may have edited mid-replay: republish the
@@ -1311,11 +1346,8 @@ impl VimState {
         }
         self.map_depth = 0;
         if self.pending_keys.is_empty() && self.replaying {
-            self.replaying = false;
-            self.replay_records = false;
+            self.stop_replay();
             self.expanding_mapping = false;
-            self.replay_texts.clear();
-            self.reg_executing = None;
             self.recording.clear();
             self.recording_mutated = false;
         }
@@ -1683,6 +1715,13 @@ impl VimState {
                 // the pre-change selection is what undo must restore for
                 // `gv` (u_undoredo swaps uh_visual — audit5 C-19)
                 self.pending_visual_swap = self.marks.last_visual;
+                // a fresh edit kills the undo/redo mark-restore pairing, the
+                // same way the host contract kills the redo chain on a new
+                // change (host.rs begin_undo_group CONTRACT) — without this
+                // the NEXT undo would resurrect a batch that no longer
+                // matches the edit it undoes (`ma dd u <C-r> mb dd u` used
+                // to restore mark a instead of b)
+                self.pending_restore = None;
                 id
             }
         }
@@ -1731,296 +1770,6 @@ impl VimState {
         self.open_undo = None;
         self.undo_group_announced = false;
         self.undo_hint_offset = None;
-    }
-
-    /// `C-a`/`C-x`: find the number at or after the cursor on this line and
-    /// add `delta` to it, cursor on the last digit of the result. Returns
-    /// false when no number is found.
-    ///
-    /// Radix handling follows vim's default `nrformats=bin,octal,hex`:
-    /// `0b101`+2 → `0b111`, `077`+3 → `0102` (octal), `0x1f`+2 → `0x21`,
-    /// `0XAB`+1 → `0XAC` (prefix and digit case preserved). Decimal literals
-    /// with leading zeros are NOT zero-padded (`0099`+2 → `101`, vim same);
-    /// a `0`-prefixed run containing 8/9 is decimal, not octal.
-    fn increment_number_at_cursor(&mut self, ctx: &mut Ctx, delta: i64) -> bool {
-        let line = ctx.buf.offset_to_line(self.cursor.offset);
-        let start = ctx.buf.line_start(line);
-        let end = ctx.buf.line_end(line);
-        let text = ctx.buf.slice(start..end);
-        let bytes = text.as_bytes();
-
-        // cursor column (bytes) within the line
-        let cur = self.cursor.offset - start;
-        // "at or after the cursor": a digit UNDER the cursor means THAT
-        // number — walk back to the run's first digit, or `129` with the
-        // cursor on `9` would only read the `9` (129+1 turning into 1210).
-        // A cursor parked at the line end sits VISUALLY on the last char,
-        // so a line ending in a digit counts as "on" it too. A non-digit
-        // under the cursor starts the search forward; numbers BEFORE the
-        // cursor are ignored (vim reports E18 instead).
-        let on_digit = bytes.get(cur).is_some_and(|b| b.is_ascii_digit())
-            || (cur >= text.len() && text.ends_with(|c: char| c.is_ascii_digit()));
-        let run_start = if on_digit {
-            let mut i = cur.min(text.len().saturating_sub(1));
-            while i > 0 && bytes[i - 1].is_ascii_digit() {
-                i -= 1;
-            }
-            i
-        } else if cur < text.len()
-            && matches!(bytes[cur], b'x' | b'X' | b'b' | b'B')
-            && cur > 0
-            && bytes[cur - 1] == b'0'
-            && bytes.get(cur + 1).is_some_and(|&b| match bytes[cur] {
-                // the prefix only counts when a valid first digit follows
-                // (vim 9.1: cursor on the `b` of `0backup` finds NO number)
-                b'b' | b'B' => b == b'0' || b == b'1',
-                _ => b.is_ascii_hexdigit(),
-            })
-        {
-            // a radix-prefix LETTER counts as "on the number" (vim 9.1
-            // probe: cursor on the `x` of `0x1f` increments the whole
-            // literal to `0x20`; treating `x` as plain text grabbed the
-            // bare digit run `1` and spliced garbage around it). Anchor
-            // the run at the prefix's own `0` — the run=="0" branch below
-            // re-detects the radix and covers the full literal.
-            cur - 1
-        } else {
-            // a HEX LETTER under the cursor (the `f` of `0x1f`): walk back
-            // over hexdigits — if the run is led by 0x/0X the cursor IS on
-            // the literal (the old forward decimal search found nothing and
-            // `0x1f` at `f` never incremented — audit B1)
-            let hex_tail = bytes.get(cur).is_some_and(|b| b.is_ascii_hexdigit())
-                && (cur + 1 >= text.len() || !bytes[cur + 1].is_ascii_alphabetic());
-            if hex_tail {
-                let mut i = cur;
-                while i > 0 && bytes[i - 1].is_ascii_hexdigit() {
-                    i -= 1;
-                }
-                if i >= 2 && matches!(bytes[i - 1], b'x' | b'X') && bytes[i - 2] == b'0' {
-                    i
-                } else {
-                    match (cur..text.len()).find(|&i| bytes[i].is_ascii_digit()) {
-                        Some(i) => i,
-                        None => return false,
-                    }
-                }
-            } else {
-                match (cur..text.len()).find(|&i| bytes[i].is_ascii_digit()) {
-                    Some(i) => {
-                        // a float token ahead (`1.5` with the cursor on the
-                        // `.`): vim finds the WHOLE float and adds delta in
-                        // floating point (oracle: `.` of `1.5` + C-a →
-                        // `2.5` — audit B2; the old forward scan landed on
-                        // the `5` and produced `1.6`)
-                        if i >= 2 && bytes[i - 1] == b'.' && bytes[i - 2].is_ascii_digit() {
-                            let mut fstart = i - 2;
-                            while fstart > 0
-                                && (bytes[fstart - 1].is_ascii_digit() || bytes[fstart - 1] == b'.')
-                            {
-                                fstart -= 1;
-                            }
-                            let mut fend = i;
-                            while fend < text.len() && bytes[fend].is_ascii_digit() {
-                                fend += 1;
-                            }
-                            let float_text = &text[fstart..fend];
-                            if let Ok(v) = float_text.parse::<f64>() {
-                                let result = v + delta as f64;
-                                let formatted = if result == result.trunc() && result.abs() < 1e15 {
-                                    format!("{:.1}", result)
-                                } else {
-                                    format!("{result}")
-                                };
-                                self.begin_edit();
-                                self.edit_replace(ctx, start + fstart..start + fend, &formatted);
-                                // the integer path bumps inside the edit group
-                                // (replace_number) — the float path used to
-                                // skip it, losing the changelist entry, the
-                                // `'. mark, host.changed() and the hlsearch
-                                // republish for float C-a
-                                self.bump(ctx);
-                                self.end_edit(ctx);
-                                self.cursor.offset =
-                                    clamp_cursor(ctx.buf, start + fstart + formatted.len() - 1);
-                                self.cursor.desired_col = None;
-                                return true;
-                            }
-                        }
-                        i
-                    }
-                    None => return false,
-                }
-            }
-        };
-        let mut run_end = run_start;
-        while run_end < text.len() && bytes[run_end].is_ascii_digit() {
-            run_end += 1;
-        }
-        let run = &text[run_start..run_end];
-
-        // radix detection (see the doc comment): digits may sit AFTER a
-        // 0x/0X/0b/0B prefix, or the cursor may be ON the prefix's own `0`
-        fn is_hex(b: u8) -> bool {
-            b.is_ascii_hexdigit()
-        }
-        fn is_bin(b: u8) -> bool {
-            b == b'0' || b == b'1'
-        }
-        fn is_oct(b: u8) -> bool {
-            (b'0'..=b'7').contains(&b)
-        }
-        let (radix, prefix_start, digits_start, num_end) = if run_start >= 2 && run_end > run_start
-        {
-            let prefix = &bytes[run_start - 2..run_start];
-            let (r, valid): (u32, fn(u8) -> bool) = match prefix {
-                [b'0', b'x' | b'X'] => (16, is_hex),
-                [b'0', b'b' | b'B'] => (2, is_bin),
-                _ => (10, is_oct),
-            };
-            if r != 10 && run.bytes().all(valid) {
-                // hex digits continue past 0-9: the run scan above only
-                // consumed 0-9, so `0x1f` at the `1` stopped before the
-                // `f` and incremented as decimal `1` → `0x2f` (audit B1)
-                let mut end = run_end;
-                if r == 16 {
-                    while end < text.len() && bytes[end].is_ascii_hexdigit() {
-                        end += 1;
-                    }
-                }
-                (r, run_start - 2, run_start, end)
-            } else {
-                (10, run_start, run_start, run_end)
-            }
-        } else {
-            (10, run_start, run_start, run_end)
-        };
-        if radix == 10 && run == "0" {
-            if let Some(&p) = bytes.get(run_start + 1) {
-                let (r, valid): (u32, fn(u8) -> bool) = match p {
-                    b'x' | b'X' => (16, is_hex),
-                    b'b' | b'B' => (2, is_bin),
-                    _ => (10, is_oct),
-                };
-                let mut e = run_start + 2;
-                while e < text.len() && valid(bytes[e]) {
-                    e += 1;
-                }
-                if r != 10 && e > run_start + 2 {
-                    return self.replace_number(
-                        ctx,
-                        start,
-                        text,
-                        run_start,
-                        run_start,
-                        run_start + 2,
-                        e,
-                        r,
-                        delta,
-                    );
-                }
-            }
-        }
-        // decimal (possibly octal): a leading 0 with only 0-7 digits is octal
-        let radix =
-            if radix == 10 && run.len() > 1 && run.starts_with('0') && run.bytes().all(is_oct) {
-                8
-            } else {
-                radix
-            };
-        // a directly attached minus is part of the number (vim: `-99` + 1
-        // turns into `-98`, `ab-99` with the cursor before it increments to
-        // `-98` as well)
-        let tok_start = if prefix_start > 0 && bytes[prefix_start - 1] == b'-' {
-            prefix_start - 1
-        } else {
-            prefix_start
-        };
-        self.replace_number(
-            ctx,
-            start,
-            text,
-            tok_start,
-            prefix_start,
-            digits_start,
-            num_end,
-            radix,
-            delta,
-        )
-    }
-
-    /// Rewrite the number token `[tok_start, num_end)` (line-relative) with
-    /// `digits[digits_start..num_end]` parsed in `radix`, plus `delta`.
-    /// Formats bin/octal/hex with the original prefix and digit case.
-    #[allow(clippy::too_many_arguments)]
-    fn replace_number(
-        &mut self,
-        ctx: &mut Ctx,
-        line_start: usize,
-        text: String,
-        tok_start: usize,
-        prefix_start: usize,
-        digits_start: usize,
-        num_end: usize,
-        radix: u32,
-        delta: i64,
-    ) -> bool {
-        let negative = text[tok_start..].starts_with('-');
-        let digits = &text[digits_start..num_end];
-        // unrepresentable literals saturate (vim errors instead; saturation
-        // at least keeps the sign from flipping through wrap)
-        let magnitude = i128::from_str_radix(digits, radix)
-            .ok()
-            .and_then(|v| i64::try_from(v).ok())
-            .unwrap_or(i64::MAX);
-        let new_value = if negative {
-            (-magnitude).saturating_add(delta)
-        } else {
-            magnitude.saturating_add(delta)
-        };
-        let (sign, magnitude) = if new_value < 0 {
-            ("-", new_value.unsigned_abs())
-        } else {
-            ("", new_value.unsigned_abs())
-        };
-        // bin/octal/hex results keep the ORIGINAL digit width by zero-padding
-        // (`0x10`-1 → `0x0f`, vim probe); decimal never pads (`0099`+2 → `101`)
-        let width = num_end - digits_start;
-        let pad = |body: String, width: usize| format!("{body:0>width$}");
-        let body = match radix {
-            16 => {
-                let lower = !text[digits_start..num_end]
-                    .bytes()
-                    .any(|b| b.is_ascii_uppercase());
-                let prefix = &text[prefix_start..prefix_start + 2]; // "0x"/"0X"
-                let mut body = prefix.to_owned();
-                let digits = pad(format!("{magnitude:x}"), width);
-                if lower {
-                    body.push_str(&digits);
-                } else {
-                    body.push_str(&digits.to_uppercase());
-                }
-                body
-            }
-            // octal re-adds its marker `0`, padding covers the digits after
-            // it (`077`+3 → `0102`, `010`-1 → `007` — vim probes)
-            8 => format!("0{}", pad(format!("{magnitude:o}"), width - 1)),
-            2 => {
-                let prefix = &text[prefix_start..prefix_start + 2]; // "0b"/"0B"
-                format!("{prefix}{}", pad(format!("{magnitude:b}"), width))
-            }
-            _ => magnitude.to_string(),
-        };
-        let new_text = format!("{sign}{body}");
-
-        self.begin_edit();
-        let abs = line_start + tok_start;
-        self.edit_replace(ctx, abs..line_start + num_end, &new_text);
-        self.bump(ctx);
-        // cursor on the last digit of the new number
-        self.cursor.offset = (abs + new_text.len() - 1).max(abs);
-        self.cursor.desired_col = None;
-        self.end_edit(ctx);
-        true
     }
 
     pub(crate) fn bump(&mut self, ctx: &mut Ctx) {
@@ -2196,6 +1945,14 @@ impl VimState {
                 *t += len;
             }
         }
+        // the stashed gv cursor end rides along too (the field doc claims
+        // this shift; the funnels used to skip it, leaving block/linewise
+        // `gv` with a stale cursor end after the op's own edits)
+        if let Some(v) = self.pending_visual_cursor.as_mut() {
+            if *v > at {
+                *v += len;
+            }
+        }
         self.edit_generation += 1;
         // same standing addressability pass as delete/replace: a pre-existing
         // stale offset must not survive any of the three funnels
@@ -2277,6 +2034,9 @@ impl VimState {
         if let Some(t) = self.insert_typed_start.as_mut() {
             *t = adjust(*t);
         }
+        if let Some(v) = self.pending_visual_cursor.as_mut() {
+            *v = adjust(*v);
+        }
         self.edit_generation += 1;
         // Relative shifts keep offsets on char boundaries of the OLD text,
         // but two shapes can still leave them unaddressable: a deletion
@@ -2312,6 +2072,9 @@ impl VimState {
         }
         if let Some(t) = self.insert_typed_start.as_mut() {
             floor(t);
+        }
+        if let Some(v) = self.pending_visual_cursor.as_mut() {
+            floor(v);
         }
         if let Some(anchor) = self.visual_anchor.as_mut() {
             floor(anchor);
@@ -2358,6 +2121,9 @@ impl VimState {
         Self::adjust_positions(&mut self.jumps, adjust);
         if let Some(t) = self.insert_typed_start.as_mut() {
             *t = adjust(*t);
+        }
+        if let Some(v) = self.pending_visual_cursor.as_mut() {
+            *v = adjust(*v);
         }
         self.edit_generation += 1;
         self.refloor_stored_offsets(ctx);
@@ -2914,7 +2680,8 @@ impl VimState {
                     let replica = if repeat > 1 {
                         // same ceiling as the typing-row extension above
                         std::borrow::Cow::Owned(crate::registers::clamped_repeat(
-                            &block.text, repeat,
+                            &block.text,
+                            repeat,
                         ))
                     } else {
                         std::borrow::Cow::Borrowed(block.text.as_str())
@@ -3174,6 +2941,10 @@ impl VimState {
                 crate::config::Setting::Value(name, value) => {
                     self.options.set_value(name, value).is_ok()
                 }
+                crate::config::Setting::Arithmetic { name, op, operand } => self
+                    .options
+                    .apply_set_operator(name, *op, operand, &format!("{name}{}{operand}", op))
+                    .is_ok(),
                 crate::config::Setting::Reset(name) => self.options.reset_value(name),
             };
             if ok {
@@ -3399,7 +3170,7 @@ impl VimState {
     /// mirror apply. Row texts must be sliced BEFORE any edit.
     fn store_block_rows(
         &mut self,
-        ctx: &Ctx,
+        ctx: &mut Ctx,
         rows: &[std::ops::Range<usize>],
         register: Option<char>,
     ) {
@@ -3408,6 +3179,11 @@ impl VimState {
             .map(|r| ctx.buf.slice(r.clone()))
             .collect::<Vec<_>>()
             .join("\n");
+        // the clipboard mirror rides with the register store: the D/C-end
+        // and yank arms each synced inline, but this path (block `d`/`c`)
+        // skipped it, so `"+` block deletes never reached the host
+        // clipboard (vim's op_delete mirrors every `+`-register write)
+        crate::registers::sync_clipboard_host(ctx.host, register, &text);
         self.regs().store_delete(
             register,
             text,
@@ -4414,25 +4190,16 @@ impl VimState {
             self.register_pending = true;
             return ProcessOutcome::Consumed;
         }
-        // <C-o> in visual mode: vim leaves the selection for Normal mode with
-        // the cursor STAYING at the visual cursor end — the jumplist is not
-        // walked (9.1 oracle r3c: mode()=n, cursor at the visual cursor end,
-        // visualmode() still remembers the kind — audit E7; the engine used
-        // to hand the chord to the host and linger in Visual)
+        // <C-o> in visual mode: vim beeps and the selection CONTINUES —
+        // nothing moves, nothing exits (visual.txt's beep-and-continue list;
+        // 9.1 PTY probes r3x: `vjj<C-o>x` deletes the still-live selection,
+        // bell observed, jumplist untouched). The old r3c oracle recording
+        // ("mode()=n, cursor at the visual cursor end") was measurement
+        // contamination: the probe's `:echo mode()` keystroke itself ends
+        // Visual mode, so it read `n` no matter what C-o had done. The old
+        // engine code silently EXITED Visual here — matching neither.
         if key == Key::ctrl_char('o') {
-            if let Some((lo, hi, kind)) = self.clamped_visual_bounds(ctx.buf) {
-                let end = ctx.buf.next_char_offset(hi).unwrap_or(hi);
-                self.marks.last_visual = Some((lo, end, kind));
-                self.marks.last_visual_cursor = Some(self.cursor.offset);
-            }
-            self.visual_anchor = None;
-            self.marks.active_visual = None;
-            self.block_dollar = false;
-            self.block_cursor_col = None;
-            self.block_anchor_vcol = None;
-            self.mode = Mode::Normal;
-            self.discard_change_record();
-            ctx.host.changed();
+            ctx.host.bell();
             return ProcessOutcome::Consumed;
         }
         // `:` in visual mode seeds the cmdline with '<,'>; Esc at the
@@ -4662,13 +4429,21 @@ impl VimState {
                         .is_some_and(|c| !c.is_whitespace());
                 if self.op.is_some() {
                     // op_delete's use_reg_one: special-jump motions shift the
-                    // numbered ring even for small deletes
+                    // numbered ring even for small deletes. vim sets the flag
+                    // in nv_brace (`(`/`)`), nv_para (`{`/`}`), nv_percent,
+                    // nv_ident (`*`/`#` → StarSearch), do_search (`n`/`N` →
+                    // SearchNext) and nv_mark (`` ` ``/`'` → MarkJump) — the
+                    // sentence pair was missing (`d)` → @1 + @-, oracle E1)
+                    // and so was StarSearch (`d*` → @1 + @-, oracle E2).
                     self.use_reg_one = matches!(
                         motion,
                         Motion::MatchBracket
                             | Motion::ParaNext
                             | Motion::ParaPrev
+                            | Motion::SentenceNext
+                            | Motion::SentencePrev
                             | Motion::SearchNext { .. }
+                            | Motion::StarSearch { .. }
                             | Motion::MarkJump { .. }
                     );
                     let mut result = motion.target(self, ctx, count);
@@ -4874,6 +4649,9 @@ impl VimState {
                         }
                     }
                 }
+                // a `"{reg}` prefix typed BEFORE entering visual rides with
+                // the selection — end_command preserves it now that the mode
+                // is Visual (see its comment)
                 self.end_command(ctx);
                 ProcessOutcome::Consumed
             }
@@ -5142,7 +4920,14 @@ impl VimState {
             self.commit_change_record();
         }
         self.count = None;
-        self.register = None;
+        // a `"{reg}` prefix stays pending THROUGH visual mode: vim applies
+        // `"+Vjd` to the visual operator — the prefix rides across `V` and
+        // the visual `j`/`l` moves (PTY probes: the clipboard receives the
+        // deleted rows; `"+j dd` even survives a plain move). Everywhere
+        // else the prefix dies with the command, like vim's pending state.
+        if !matches!(self.mode, Mode::Visual { .. }) {
+            self.register = None;
+        }
         self.register_pending = false;
         self.cmd_seq.clear();
         if self.insert_session.is_none() {
@@ -5229,25 +5014,36 @@ impl VimState {
             self.marks.set(']', ls);
         }
         if !undo {
-            // the redo re-applies the deletion: the restored marks are
-            // UNSET (vim 9.1 oracle: getpos("'a") = 0,0 after `ma dd u
-            // <C-r>`; the next undo restores them again — audit E4 redo)
+            // the redo re-applies the deletion: the marks an UNDO restored
+            // are UNSET again (vim 9.1 oracle: getpos("'a") = 0,0 after
+            // `ma dd u <C-r>`; the next undo restores them again — audit E4
+            // redo). The batch is consumed only when it was parked by the
+            // undo side (from_redo == false); after a CONSECUTIVE redo the
+            // parked batch no longer matches the older edit being redone —
+            // drop it so the next undo pops the log's fresh batch.
             if let Some(batch) = self.pending_restore.take() {
-                for (name, _) in &batch {
-                    self.marks.remove(*name);
+                if self.pending_restore_from_redo {
+                    self.pending_restore = None;
+                } else {
+                    for (name, _) in &batch {
+                        self.marks.remove(*name);
+                    }
+                    self.pending_restore = Some(batch);
+                    self.pending_restore_from_redo = true;
                 }
-                self.pending_restore = Some(batch);
             }
         }
         if undo {
             // vim restores the marks of deleted text together with the text
             // (audit E4): put the newest destroyed batch back, keeping only
-            // positions the restored text can address. The batch is KEPT
-            // for the matching redo (which unsets the marks again — oracle
-            // `ma dd u <C-r>` → getpos("'a") = 0,0; `…u` → 1,3 restored).
+            // positions the restored text can address. A batch parked by the
+            // REDO side (from_redo == true) is the one to restore; a batch
+            // parked by an undo is stale for a consecutive undo (`ma dd u
+            // u` must restore the OLDER edit's marks, not replay the same
+            // batch) — pop the log instead.
             let batch = match self.pending_restore.take() {
-                Some(b) => b,
-                None => self.marks.take_restorable_marks().unwrap_or_default(),
+                Some(b) if self.pending_restore_from_redo => b,
+                _ => self.marks.take_restorable_marks().unwrap_or_default(),
             };
             if !batch.is_empty() {
                 for (name, off) in &batch {
@@ -5268,6 +5064,7 @@ impl VimState {
                     self.marks.set(*name, off);
                 }
                 self.pending_restore = Some(batch);
+                self.pending_restore_from_redo = false;
             }
         }
         self.cursor.offset = clamp_cursor(
@@ -6942,54 +6739,5 @@ impl VimState {
         self.char_arg = None;
         self.end_command(ctx);
         ProcessOutcome::Consumed
-    }
-}
-
-#[doc(hidden)]
-impl VimState {
-    /// Debug-only: the pending redo steps as human-readable notation.
-    pub fn debug_last_change(&self) -> Vec<String> {
-        self.last_change
-            .iter()
-            .map(|s| match s {
-                RecordedStep::Key(k) => k.notation(),
-                RecordedStep::Text(t) => format!("TEXT({t:?})"),
-            })
-            .collect()
-    }
-
-    /// Debug-only: the live visual selection (anchor, cursor, kind).
-    pub fn debug_visual(&self) -> Option<(usize, usize)> {
-        self.visual_selection().map(|(a, c, _)| (a, c))
-    }
-
-    /// Debug-only: stale block-visual bookkeeping.
-    pub fn debug_block_cols(&self) -> (Option<usize>, bool) {
-        (self.block_cursor_col, self.block_dollar)
-    }
-
-    /// Debug-only: the anchor virtual column.
-    pub fn debug_anchor_vcol(&self) -> Option<usize> {
-        self.block_anchor_vcol
-    }
-
-    /// Debug-only: named mark position.
-    pub fn debug_reg_mark(&self, name: char) -> Option<usize> {
-        self.marks.get(name)
-    }
-
-    /// Debug-only: register text.
-    pub fn debug_reg(&self, name: char) -> Option<String> {
-        self.regs().named_text(name)
-    }
-
-    /// Debug-only: quote state.
-    pub fn debug_quote(&self) -> bool {
-        self.insert_quote.is_some()
-    }
-
-    /// Debug-only: one named mark.
-    pub fn debug_mark(&self, name: char) -> Option<usize> {
-        self.marks.get(name)
     }
 }

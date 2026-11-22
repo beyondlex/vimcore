@@ -12,7 +12,7 @@
 mod common;
 
 use common::{edit, Fixture};
-use vimcore::mode::Mode;
+use vimcore::mode::{Mode, VisualKind};
 
 // ---------------------------------------------------------------------------
 // Finding 1 (P1): blockwise-visual `o` swaps the corners by bytes -- vim's semantics swap the
@@ -85,7 +85,12 @@ fn block_O_leaves_stale_virtual_column() {
 // byte (offset 4) as the mark → `` `> `` stops on the 'o' (offset 4).
 #[test]
 fn tick_gt_charwise_lands_one_past_last_selected_char() {
-    let f = edit("hello world\nsecond\n", 0, 0, &["v", "l", "l", "l", "y", "`", ">"]);
+    let f = edit(
+        "hello world\nsecond\n",
+        0,
+        0,
+        &["v", "l", "l", "l", "y", "`", ">"],
+    );
     assert_eq!(
         f.cursor(),
         3,
@@ -129,7 +134,12 @@ fn tick_gt_linewise_lands_at_line_start_instead_of_last_char() {
 // without touching the mark → `a lands at (1,1) (offset 0).
 #[test]
 fn undo_does_not_restore_marks_of_deleted_line() {
-    let f = edit("  foo\nbar\nbaz\n", 0, 2, &["m", "a", "d", "d", "u", "`", "a"]);
+    let f = edit(
+        "  foo\nbar\nbaz\n",
+        0,
+        2,
+        &["m", "a", "d", "d", "u", "`", "a"],
+    );
     assert_eq!(
         f.cursor(),
         4,
@@ -149,7 +159,12 @@ fn undo_does_not_restore_marks_of_deleted_line() {
 // cursor=1) → d deletes 1..4 and joins the rows → "ac\ndd\n".
 #[test]
 fn gv_after_line_delete_reselects_across_line_break() {
-    let f = edit("aa\nbb\ncc\ndd\n", 1, 0, &["v", "l", "y", "d", "d", "g", "v", "d"]);
+    let f = edit(
+        "aa\nbb\ncc\ndd\n",
+        1,
+        0,
+        &["v", "l", "y", "d", "d", "g", "v", "d"],
+    );
     assert_eq!(
         f.text(),
         "aa\n\ndd\n",
@@ -167,8 +182,15 @@ fn gv_after_line_delete_reselects_across_line_break() {
 #[test]
 fn bracket_marks_unbound() {
     let f = edit("foo bar\n", 0, 0, &["y", "i", "w", "`", "]"]);
-    assert_eq!(f.cursor(), 2, "vim 9.1: `] stops on the last yanked character (offset 2)");
-    assert_eq!(f.host.bells, 0, "vim 9.1: `] is a real command and does not ring");
+    assert_eq!(
+        f.cursor(),
+        2,
+        "vim 9.1: `] stops on the last yanked character (offset 2)"
+    );
+    assert_eq!(
+        f.host.bells, 0,
+        "vim 9.1: `] is a real command and does not ring"
+    );
 
     let f = edit("foo bar\n", 0, 0, &["y", "i", "w", "`", "["]);
     assert_eq!(
@@ -178,27 +200,38 @@ fn bracket_marks_unbound() {
 }
 
 // ---------------------------------------------------------------------------
-// Finding 8 (P2): `<C-o>` in visual mode should drop back to Normal (the cursor staying on the visual
-// cursor end) -- the engine silently hands the key to the host and leaves the selection dangling
+// Finding 8 (REVISED on the 2026-11 re-probe): `<C-o>` in visual mode BEEPS
+// and the selection CONTINUES — nothing moves, nothing exits.
 //
-// Repro: buffer "aaa\nbbb\nccc\nddd\neee\nfff\n", (0,0), G v k k <C-o>.
-// vim 9.1 (oracle r3c/r3h/r3i: mode()="n", line/col = the visual cursor end (6,1), visualmode() still
-// returns "v"): <C-o> in visual mode returns to Normal, the cursor stays on the current end and the
-// jumplist is not used. Engine: the visual trie has no such key → ProcessOutcome::Unknown hands it
-// back to the host (zero bells) and the mode stays Visual{Char}.
+// The original r3c/r3h/r3i oracle recording ("mode()=n, cursor at the visual
+// cursor end, visualmode() still v") was measurement contamination: typing
+// `:echo mode()` in Visual mode ends Visual mode all by itself, so the probe
+// read "n" no matter what C-o had done. The non-invasive PTY re-probe (live
+// `v j` selection, C-o, then `x`) shows `x` deleting the STILL-LIVE
+// selection with the cursor untouched, plus one bell — visual.txt's
+// beep-and-continue list names CTRL-O explicitly, and the jumplist is not
+// walked.
 #[test]
-fn ctrl_o_in_visual_should_exit_to_normal_mode() {
-    let f = edit("aaa\nbbb\nccc\nddd\neee\nfff\n", 0, 0, &["G", "v", "k", "k", "<C-o>"]);
+fn ctrl_o_in_visual_beeps_and_continues() {
+    let f = edit(
+        "aaa\nbbb\nccc\nddd\neee\nfff\n",
+        0,
+        0,
+        &["G", "v", "k", "k", "<C-o>"],
+    );
     assert_eq!(
         f.vim.mode(),
-        Mode::Normal,
-        "vim 9.1: C-o in visual mode exits to Normal"
+        Mode::Visual {
+            kind: VisualKind::Char
+        },
+        "vim 9.1 (PTY): C-o in visual mode beeps and the selection continues"
     );
     assert_eq!(
         f.cursor(),
         12,
-        "vim 9.1: the cursor stays on the visual cursor end (start of the 'ddd' row, offset 12)"
+        "vim 9.1 (PTY): nothing moves — the cursor stays on the visual cursor end"
     );
+    assert_eq!(f.host.bells, 1, "vim 9.1 (PTY): exactly one bell");
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +258,11 @@ fn changelist_walk_starts_at_oldest_and_falsely_reports_E662() {
 
     let mut g = Fixture::at("abcd\n", 0, 1);
     g.feed(["x", "$", "g", ";"]);
-    assert_eq!(g.cursor(), 1, "vim 9.1: g; lands on the change position (offset 1)");
+    assert_eq!(
+        g.cursor(),
+        1,
+        "vim 9.1: g; lands on the change position (offset 1)"
+    );
     assert!(
         g.host.statuses.is_empty(),
         "vim 9.1: the first g; succeeds silently; the engine falsely reported {:?}",
@@ -255,7 +292,11 @@ fn caret_mark_and_gi_stop_on_last_inserted_char() {
     f.feed(["g", "i"]);
     f.type_text("Z");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "hXYZello\n", "vim 9.1: gi keeps typing at the `^ position");
+    assert_eq!(
+        f.text(),
+        "hXYZello\n",
+        "vim 9.1: gi keeps typing at the `^ position"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -270,6 +311,13 @@ fn caret_mark_and_gi_stop_on_last_inserted_char() {
 #[test]
 fn visual_indent_left_noop_is_silent() {
     let f = edit("foo\n  bar\n", 0, 0, &["V", "<"]);
-    assert_eq!(f.host.bells, 1, "vim 9.1: visual < rings when there is no indent to remove");
-    assert_eq!(f.text(), "foo\n  bar\n", "text unchanged (the engine already satisfies this half)");
+    assert_eq!(
+        f.host.bells, 1,
+        "vim 9.1: visual < rings when there is no indent to remove"
+    );
+    assert_eq!(
+        f.text(),
+        "foo\n  bar\n",
+        "text unchanged (the engine already satisfies this half)"
+    );
 }
