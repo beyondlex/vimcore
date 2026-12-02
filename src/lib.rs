@@ -4,7 +4,8 @@
 //! clipboard. It operates on a buffer through the [`buffer::VimBufferMut`]
 //! trait and surfaces side effects through the [`host::VimHost`] trait. Feed
 //! it keys with [`state::VimState::handle_key`]; draw the cursor, selection
-//! and highlights from the state it exposes.
+//! and highlights from the state it exposes. The one process it does spawn is
+//! the shell: `:!` and `:{range}!` run `sh -c` through the standard library.
 //!
 //! The layering (borrowed from IdeaVim's `vim-engine`):
 //!

@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::buffer::clamp_cursor;
 use crate::key::{Key, KeyKind};
 use crate::mode::Mode;
 use crate::search;
@@ -119,7 +118,7 @@ type ParsedRange<'a> = (Option<(usize, usize)>, usize, &'a str);
 pub struct Cmdline {
     pub buffer: String,
     /// Byte offset of the editing cursor inside `buffer` (vim's c_CTRL-B /
-    /// c_CTRL-E / <Left> / <Right> / <Home> / <End>). Typing inserts AT the
+    /// c_CTRL-E / `<Left>` / `<Right>` / `<Home>` / `<End>`). Typing inserts AT the
     /// cursor; the old model was append-only and swallowed every movement
     /// key (audit E-A-11). Always floored onto a char boundary by the
     /// helpers below.
@@ -128,7 +127,7 @@ pub struct Cmdline {
     /// = waiting for the first char, `Some(c)` = waiting for the second char, `None` = inactive.
     pub digraph_first: Option<char>,
     /// History per prompt: `/` and `?` SHARE the search history (vim), `:`
-    /// has its own. Keys are canonicalized through [`history_key`].
+    /// has its own. Keys are canonicalized through `Self::history_key`.
     pub history: HashMap<char, Vec<String>>,
     /// Position while browsing history with Up/Down; None = typing.
     pub history_pos: Option<usize>,
@@ -394,12 +393,22 @@ impl VimState {
         // pattern still reuses the last one (the motion re-runs it), and a
         // miss aborts the pending operator / keeps the selection.
         let motion = self.search_motion.take();
-        if pattern.is_empty() {
+        // `/pat/e+2` & co: the offset tail rides AFTER an unescaped
+        // terminator in the typed line (`:h search-offset` — audit F3). The
+        // split terminator is the prompt's own direction char.
+        //
+        // Split BEFORE the empty test: vim's `do_search` treats a pattern that
+        // STARTS at the delimiter (`//`, `//e`) as "reuse the previous one"
+        // (`search.c`: `*pat == search_delim`), so `//` is not an empty regex
+        // that matches everything — it repeats and may report E35.
+        let term = if forward { '/' } else { '?' };
+        let (pattern, offset) = Self::split_search_offset(&pattern, term);
+        let pattern = if pattern.is_empty() {
             // empty pattern: re-use the last one, like vim — but in the
             // direction of the CURRENT prompt (`?` + Enter repeats BACKWARD,
             // `/` + Enter forward; verified against vim 9.1)
             match self.search.pattern.clone() {
-                Some(last) => return self.run_search(ctx, &motion, last, forward),
+                Some(last) => last,
                 // vim reports E35 instead of a silent no-op (probe:
                 // `/<CR>` with no previous search sets v:errmsg to E35)
                 None => {
@@ -421,20 +430,17 @@ impl VimState {
                     // no search, so the host keeps whatever the LAST TYPED
                     // preview showed unless we re-assert the real state here
                     self.restore_search_highlights(ctx);
-                    ctx.host
-                        .status_message("E35: No previous regular expression");
-                    self.fail_replay(ctx);
+                    self.report_error(ctx, "E35: No previous regular expression");
+                    return;
                 }
             }
-            return;
-        }
+        } else {
+            // the typed pattern keeps its offset tail (`/pat/e` lands with
+            // `e`); a reuse (`//e`) does the same over the last pattern
+            pattern
+        };
         self.cmdline.history_pos = None;
         self.cmdline.stash = None;
-        // `/pat/e+2` & co: the offset tail rides AFTER an unescaped
-        // terminator in the typed line (`:h search-offset` — audit F3). The
-        // split terminator is the prompt's own direction char.
-        let term = if forward { '/' } else { '?' };
-        let (pattern, offset) = Self::split_search_offset(&pattern, term);
         let parsed = offset.as_deref().and_then(search::parse_search_offset);
         if offset.is_some() && parsed.is_none() {
             // a malformed tail is DISCARDED: the search runs on the bare
@@ -564,7 +570,7 @@ impl VimState {
                 };
                 // op_delete's use_reg_one fires here too: `/`/`?` are
                 // nv_findpar motions (audit5 C-3 — the span was built before
-                // the state.rs hook could see the motion)
+                // the state/mod.rs hook could see the motion)
                 self.use_reg_one = true;
                 self.complete_operator_with_span(ctx, span);
             }
@@ -574,8 +580,7 @@ impl VimState {
                 if landing.wrapped {
                     search::report_wrap(ctx.host, forward);
                 }
-                self.cursor.offset = clamp_cursor(ctx.buf, landing.offset);
-                self.cursor.desired_col = None;
+                self.land_cursor(ctx.buf, landing.offset);
                 ctx.host
                     .scroll_to_line(ctx.buf.offset_to_line(self.cursor.offset));
             }
@@ -615,17 +620,9 @@ impl VimState {
                     .offset
                     .and_then(|off| search::offset_target(self, ctx.buf, &off))
                     .unwrap_or(target);
-                self.cursor.offset = clamp_cursor(ctx.buf, anchored);
-                self.cursor.desired_col = None;
+                self.land_cursor(ctx.buf, anchored);
                 // the live `'<`/`'>` range follows the extended selection
-                if let Some(anchor) = self.visual_anchor {
-                    let (lo, hi) = (
-                        anchor.min(self.cursor.offset),
-                        anchor.max(self.cursor.offset),
-                    );
-                    let end = crate::buffer::next_grapheme_offset(ctx.buf, hi).unwrap_or(hi);
-                    self.marks.active_visual = Some((lo, end));
-                }
+                self.sync_visual_range(ctx.buf);
                 ctx.host
                     .scroll_to_line(ctx.buf.offset_to_line(self.cursor.offset));
             }
@@ -652,8 +649,7 @@ impl VimState {
             // between every byte) lands the cursor on a width-0 continuation
             // char when a cluster straddles the match position (fuzz
             // round 25)
-            self.cursor.offset = clamp_cursor(ctx.buf, offset);
-            self.cursor.desired_col = None;
+            self.land_cursor(ctx.buf, offset);
             // the remembered `/pat/e` offset re-applies on every n/N, like
             // vim (`:h search-offset` — audit F3)
             if let Some(off) = pending_offset {
@@ -724,6 +720,22 @@ impl VimState {
     /// to this prompt's history (consecutive duplicates deduped); Up/Down
     /// browse history with an in-progress stash; Esc cancels. Everything
     /// else is swallowed — a cmdline is never `Unknown` to the host.
+    /// Re-publish the 'incsearch' preview after the prompt's text changed.
+    ///
+    /// Only `/` and `?` prompts preview: vim gates the whole thing on
+    /// `firstc` being the search delimiter (`ex_getln.c
+    /// do_incsearch_highlighting()`), and the `:` prompt only previews through
+    /// the `:s`/`:sm` forms, which the engine does not do. The buffer must be
+    /// CLONED before the call — `publish_incsearch` takes `&mut VimState`, so
+    /// a borrow of `self.cmdline.buffer` would collide with it.
+    fn refresh_incsearch(&mut self, ctx: &mut Ctx, prompt: char) {
+        if !self.options.incsearch || !matches!(prompt, '/' | '?') {
+            return;
+        }
+        let pattern = self.cmdline.buffer.clone();
+        search::publish_incsearch(self, ctx, &pattern);
+    }
+
     pub(crate) fn cmdline_key(&mut self, ctx: &mut Ctx, key: Key) -> KeyResult {
         let Mode::CommandLine { prompt } = self.mode else {
             return KeyResult::Consumed;
@@ -809,10 +821,7 @@ impl VimState {
                 let pasted = self.regs().get_for_paste(name, ctx.host);
                 if let Some(data) = pasted {
                     self.cmdline.insert_str(&data.text);
-                    if self.options.incsearch && matches!(prompt, '/' | '?') {
-                        let pattern = self.cmdline.buffer.clone();
-                        search::publish_incsearch(self, ctx, &pattern);
-                    }
+                    self.refresh_incsearch(ctx, prompt);
                     ctx.host.changed();
                 }
             }
@@ -887,10 +896,7 @@ impl VimState {
                     self.cmdline.digraph_first = None;
                     let text = crate::ops::digraph(first, c);
                     self.cmdline.insert_str(&text);
-                    if self.options.incsearch && matches!(prompt, '/' | '?') {
-                        let pattern = self.cmdline.buffer.clone();
-                        search::publish_incsearch(self, ctx, &pattern);
-                    }
+                    self.refresh_incsearch(ctx, prompt);
                     ctx.host.changed();
                 }
             } else {
@@ -922,10 +928,7 @@ impl VimState {
             self.cmdline.literal_pending = false;
             if let Some(literal) = literal_char(&key) {
                 self.cmdline.insert_str(&literal.to_string());
-                if self.options.incsearch && matches!(prompt, '/' | '?') {
-                    let pattern = self.cmdline.buffer.clone();
-                    search::publish_incsearch(self, ctx, &pattern);
-                }
+                self.refresh_incsearch(ctx, prompt);
                 ctx.host.changed();
             }
             return KeyResult::Consumed;
@@ -936,10 +939,7 @@ impl VimState {
                 self.cmdline.history_pos = None;
                 // incremental search applies to the search prompts only —
                 // a half-typed `:set` line is not a pattern
-                if self.options.incsearch && matches!(prompt, '/' | '?') {
-                    let pattern = self.cmdline.buffer.clone();
-                    search::publish_incsearch(self, ctx, &pattern);
-                }
+                self.refresh_incsearch(ctx, prompt);
                 ctx.host.changed();
                 KeyResult::Consumed
             }
@@ -982,8 +982,7 @@ impl VimState {
                             match &self.cmdline.last_expression {
                                 Some(last) => entry = last.clone(),
                                 None => {
-                                    ctx.host.status_message("E15: Invalid expression: ^@");
-                                    self.fail_replay(ctx);
+                                    self.report_error(ctx, "E15: Invalid expression: ^@");
                                     return KeyResult::Consumed;
                                 }
                             }
@@ -1007,9 +1006,10 @@ impl VimState {
                                 }
                             }
                             None => {
-                                ctx.host
-                                    .status_message(&format!("E15: Invalid expression: {entry}"));
-                                self.fail_replay(ctx);
+                                self.report_error(
+                                    ctx,
+                                    &format!("E15: Invalid expression: {entry}"),
+                                );
                             }
                         }
                         self.expr_prompt_insert_origin = false;
@@ -1031,13 +1031,18 @@ impl VimState {
                     self.cmdline.stash = None;
                     if prompt == ':' {
                         self.mode = Mode::Normal;
-                        if !entry.is_empty() {
-                            self.cmdline.last_command = Some(entry.clone());
-                            // sync the `": register too (audit D3)
-                            self.regs().store_last_command(entry.clone());
-                        }
                         let gen_before = self.edit_generation;
                         self.execute_ex(ctx, &entry);
+                        // vim remembers the typed line for `@:` and the `":`
+                        // register AFTER running it (ex_docmd.c: "Do this AFTER
+                        // executing the command to make :@: work"), so `:put :`
+                        // pastes the PREVIOUS command line, never itself. An
+                        // erroring line (`:bogus`) is still remembered — the
+                        // store is unconditional on the command's outcome.
+                        if !entry.is_empty() {
+                            self.cmdline.last_command = Some(entry.clone());
+                            self.regs().store_last_command(entry.clone());
+                        }
                         // A non-mutating Ex command (`:5`, `:noh`, `:reg`,
                         // E492…) must not glue itself onto the NEXT change's
                         // `.` recording: vim repeats only the change (9.1
@@ -1066,10 +1071,7 @@ impl VimState {
                     // an empty prompt KEEPS cmdline mode on <BS> (vim probe:
                     // mode() stays 'c') — only a real deletion edits text
                     if self.cmdline.backspace() {
-                        if self.options.incsearch && matches!(prompt, '/' | '?') {
-                            let pattern = self.cmdline.buffer.clone();
-                            search::publish_incsearch(self, ctx, &pattern);
-                        }
+                        self.refresh_incsearch(ctx, prompt);
                         ctx.host.changed();
                     }
                     KeyResult::Consumed
@@ -1263,8 +1265,7 @@ impl VimState {
     /// a C call, so the depth counter is the part worth keeping.
     pub(crate) fn execute_ex(&mut self, ctx: &mut Ctx, line: &str) {
         if self.ex_depth >= MAX_EX_DEPTH {
-            ctx.host.status_message("E169: Command too recursive");
-            self.fail_replay(ctx);
+            self.report_error(ctx, "E169: Command too recursive");
             return;
         }
         self.ex_depth += 1;
@@ -1383,7 +1384,7 @@ impl VimState {
             // to the last line here — vim parks silently (`:4` on a 3-line
             // file → line 3); only COMMANDS report E16 (below, audit F9).
             if let Some((_, addr)) = range {
-                let line_no = addr.min(ctx.buf.line_count().saturating_sub(1));
+                let line_no = addr.min(ctx.buf.last_line());
                 self.cursor.offset = ctx.buf.first_non_blank(line_no);
                 self.cursor.desired_col = None;
                 ctx.host.scroll_to_line(line_no);
@@ -1392,11 +1393,10 @@ impl VimState {
         }
         // an out-of-buffer address with a COMMAND is vim's E16 and nothing
         // runs (`:4d` on 3 lines — 9.1 probe; `:0d` stays legal)
-        let buf_last = ctx.buf.line_count().saturating_sub(1);
+        let buf_last = ctx.buf.last_line();
         if let Some((first, last)) = range {
             if first > buf_last || last > buf_last {
-                ctx.host.status_message("E16: Invalid range");
-                self.fail_replay(ctx);
+                self.report_error(ctx, "E16: Invalid range");
                 return;
             }
         }
@@ -1406,8 +1406,7 @@ impl VimState {
         // the top of the command dispatch — so the refusal lands before any
         // range re-anchoring, register write or shell spawn.
         if !self.modifiable && Self::ex_command_is_edit(line, range.is_some()) {
-            ctx.host.status_message(crate::state::E21_MODIFIABLE_OFF);
-            self.fail_replay(ctx);
+            self.report_error(ctx, crate::state::E21_MODIFIABLE_OFF);
             return;
         }
         // :{range}!{filter} — run the range's lines through a shell command
@@ -1418,14 +1417,12 @@ impl VimState {
         // -c` convention, same undo group via run_shell_filter).
         if let Some(command) = line.strip_prefix('!') {
             if command.trim().is_empty() {
-                ctx.host.status_message("E471: Argument required");
-                self.fail_replay(ctx);
+                self.report_error(ctx, "E471: Argument required");
                 return;
             }
             match range {
-                Some((first, last)) => {
-                    let last = last.min(ctx.buf.line_count().saturating_sub(1));
-                    let first = first.min(last);
+                Some(r) => {
+                    let (first, last) = Self::clamp_range(ctx.buf, r);
                     let span = crate::ops::OpSpan {
                         start: ctx.buf.line_start(first),
                         end: ctx.buf.line_range(last).end,
@@ -1706,8 +1703,7 @@ impl VimState {
                 }
                 Ok(n) => {
                     if Self::explicit_zero_count(&n.to_string()).is_some() {
-                        ctx.host.status_message("E939: Positive count required");
-                        self.fail_replay(ctx);
+                        self.report_error(ctx, "E939: Positive count required");
                         return;
                     }
                     let (first, last) = Self::reanchor_range(ctx.buf, range, n);
@@ -1764,55 +1760,63 @@ impl VimState {
             self.ex_align(ctx, (first, last), how, rest.trim());
             return;
         }
-        // :pu[t] [x] [!] — paste a register as whole lines (audit E5)
-        // `:put` packs a REGISTER directly after the word (vim's REGSTR with
-        // no EX_COUNT: `:put3` pastes `"3` — ex_docmd.c "accept numbered
-        // register only when no count allowed (:put)"). Only NON-letters
-        // pack: a letter extends the command word (`:putx` stays E492); the
-        // read-only specials pack and fall through to the E488 below, like
-        // vim's trailing-characters error.
+        // :pu[t] [x] [!] — paste a register as whole lines.
+        // vim splits an Ex command at the END of its ASCII-letter run
+        // (ex_docmd.c's command-name scan), so anything non-letter starts the
+        // argument: `:put3` packs register 3, `:put'` is command `put` plus
+        // junk (E488), and only `:putx` — letters — makes the name itself
+        // unknown (E492). The register itself is consumed only when
+        // `valid_yank_reg(arg, writing=FALSE)` accepts it, so `:put` sees the
+        // READING set (writable names plus the read-only specials), wider than
+        // `:yank`/`:delete`, which ask for WRITABLE names and E488 on `/`/`%`.
         if let Some(rest) = PUT_SPELLINGS.iter().find_map(|cmd| {
-            line.strip_prefix(cmd).filter(|r| {
-                r.is_empty()
-                    || r.starts_with('!')
-                    || r.starts_with(' ')
-                    || r.chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_digit() || "#\"-_+*/.%:".contains(c))
-            })
+            line.strip_prefix(cmd)
+                .filter(|r| !r.chars().next().is_some_and(|c| c.is_ascii_alphabetic()))
         }) {
             let above = rest.starts_with('!');
-            let arg = rest.trim_start_matches('!').trim();
-            // `:put` has NO count syntax — a digit names the REGISTER (`:pu 3`
-            // pastes `"3`, audit A3; parse_reg_count reads a leading digit as
-            // a count, so :put keeps its own token parse). The register is the
-            // token's first CHAR, not byte — the old `&tok[1..]` panicked on a
-            // multi-byte head (`:pu 你好` → "byte index 1 is not a char
-            // boundary"). Same accept/reject sets as parse_reg_count
-            // (alphanumeric + specials, minus the read-only `%`/`.`/`:`);
-            // anything after the register char is E488 trailing junk
-            // (`:pu 3x` — vim 9.1 reports "Trailing characters: x").
-            let register = match arg.split_whitespace().next() {
-                None => None,
-                Some(tok) => {
-                    let c = tok.chars().next().unwrap();
-                    if !(c.is_ascii_alphanumeric() || "_+\".-#*".contains(c)) {
-                        self.report_trailing(ctx, tok);
-                        return;
-                    }
-                    let tail = &tok[c.len_utf8()..];
-                    if !tail.is_empty() {
-                        self.report_trailing(ctx, tail);
-                        return;
-                    }
-                    if let Some(extra) = arg.split_whitespace().nth(1) {
-                        self.report_trailing(ctx, extra);
-                        return;
-                    }
-                    Some(c)
+            let arg = rest.trim_start_matches('!').trim_start();
+            // `:put` has NO count syntax — a digit names the REGISTER
+            // (`:pu 3` pastes `"3`; `parse_reg_count` reads a leading digit as
+            // a count, so :put keeps its own token parse).
+            match arg.chars().next() {
+                None => self.ex_put(ctx, raw_range, None, !above),
+                Some(c) if !crate::registers::is_read_valid(c) => {
+                    self.report_trailing(ctx, arg);
                 }
-            };
-            self.ex_put(ctx, raw_range, register, !above);
+                Some(c) if c == crate::registers::EXPRESSION => {
+                    // The `=` register takes the REST of the line as its
+                    // expression (ex_docmd.c: `if (ea.arg[-1] == '=' &&
+                    // ea.arg[0] != NUL) set_expr_line(...)`), so `:put =1+2`
+                    // evaluates instead of E488'ing on `1+2`. An empty one
+                    // (`:put =`) leaves expr_line NULL and `do_put` returns
+                    // silently — no paste, no message.
+                    let expr = arg[c.len_utf8()..].trim_start();
+                    if expr.is_empty() {
+                        return;
+                    }
+                    match eval_const_expression(expr) {
+                        None => {
+                            self.report_error(ctx, &format!("E15: Invalid expression: {expr}"));
+                        }
+                        // The value is pasted directly: `:put =` READS the
+                        // expression, it does not install it in the `=` slot
+                        // for a later paste.
+                        Some(value) => self.ex_put_text(ctx, raw_range, value.to_string(), !above),
+                    }
+                }
+                Some(c) => {
+                    // Anything after the register char is E488 trailing junk
+                    // (`:put 3x`, `:put _x` — vim names the tail, not the token)
+                    match arg[c.len_utf8()..]
+                        .split_whitespace()
+                        .next()
+                        .filter(|t| !t.is_empty())
+                    {
+                        Some(junk) => self.report_trailing(ctx, junk),
+                        None => self.ex_put(ctx, raw_range, Some(c), !above),
+                    }
+                }
+            }
             return;
         }
         // :retab [n] [!] — audit E6
@@ -1852,9 +1856,7 @@ impl VimState {
                     self.ex_substitute(ctx, &replay, range);
                 }
                 None => {
-                    ctx.host
-                        .status_message("E33: No previous substitute regular expression");
-                    self.fail_replay(ctx);
+                    self.report_error(ctx, "E33: No previous substitute regular expression");
                 }
             };
         }
@@ -1869,9 +1871,7 @@ impl VimState {
                     self.ex_substitute(ctx, &replay, range);
                 }
                 None => {
-                    ctx.host
-                        .status_message("E33: No previous substitute regular expression");
-                    self.fail_replay(ctx);
+                    self.report_error(ctx, "E33: No previous substitute regular expression");
                 }
             };
         }
@@ -1889,13 +1889,11 @@ impl VimState {
         // The bare forms route through the normal `:d` path below.
         if let Some((rest, print_flags)) = Self::delete_print_form(line) {
             if rest.starts_with('!') {
-                ctx.host.status_message("E477: No ! allowed");
-                self.fail_replay(ctx);
+                self.report_error(ctx, "E477: No ! allowed");
                 return;
             }
             if Self::explicit_zero_count(rest.trim()).is_some() {
-                ctx.host.status_message("E939: Positive count required");
-                self.fail_replay(ctx);
+                self.report_error(ctx, "E939: Positive count required");
                 return;
             }
             let (register, count) = match Self::parse_reg_count(rest.trim()) {
@@ -1925,14 +1923,12 @@ impl VimState {
         {
             // `:d!` is not a thing in vim — E477, nothing deleted (probe 9.1)
             if rest.starts_with('!') {
-                ctx.host.status_message("E477: No ! allowed");
-                self.fail_replay(ctx);
+                self.report_error(ctx, "E477: No ! allowed");
                 return;
             }
             // an explicit count of 0 is E939 and nothing runs (audit E-A-23)
             if Self::explicit_zero_count(rest.trim()).is_some() {
-                ctx.host.status_message("E939: Positive count required");
-                self.fail_replay(ctx);
+                self.report_error(ctx, "E939: Positive count required");
                 return;
             }
             let (register, count) = match Self::parse_reg_count(rest.trim()) {
@@ -1953,8 +1949,7 @@ impl VimState {
         {
             // `:y!` is E477 like `:d!` (probe 9.1)
             if rest.starts_with('!') {
-                ctx.host.status_message("E477: No ! allowed");
-                self.fail_replay(ctx);
+                self.report_error(ctx, "E477: No ! allowed");
                 return;
             }
             self.ex_yank_lines(ctx, range, rest.trim());
@@ -1971,7 +1966,7 @@ impl VimState {
             // unlike `:s`/`:d` which default to the current line (audit E1;
             // the old current-line default hit ex_sort's single-line early
             // return and silently did nothing)
-            let range = raw_range.unwrap_or((0, ctx.buf.line_count().saturating_sub(1)));
+            let range = raw_range.unwrap_or((0, ctx.buf.last_line()));
             self.ex_sort(ctx, range, rest.trim());
             return;
         }
@@ -1992,9 +1987,7 @@ impl VimState {
             self.ex_join(ctx, range, args.trim(), addr_count, &print_flags);
             return;
         }
-        ctx.host
-            .status_message(&format!("E492: Not an editor command: {line}"));
-        self.fail_replay(ctx);
+        self.report_error(ctx, &format!("E492: Not an editor command: {line}"));
     }
 
     /// `'modifiable'` is engine state, not an [`crate::options::Options`]
@@ -2116,13 +2109,29 @@ impl VimState {
         (first, last): (usize, usize),
         count: usize,
     ) -> (usize, usize) {
-        let buf_last = buf.line_count().saturating_sub(1);
+        let buf_last = buf.last_line();
         let last = last.min(buf_last);
         let first = if count >= 1 { last } else { first.min(last) };
         (
             first,
             last.saturating_add(count.saturating_sub(1)).min(buf_last),
         )
+    }
+
+    /// A typed range forced back inside the buffer: the END clamps to the last
+    /// line and the START follows it, so callers that build offsets from the
+    /// pair (`line_start(first)`..`line_range(last).end`) cannot run past the
+    /// text. Defensive rather than decisive — the dispatcher already E16s an
+    /// out-of-buffer address on a command (9.1 probe `:4d` on 3 lines) and
+    /// `parse_range` already rejects a reversed one (vim asks "Backwards range
+    /// given, OK to swap?" instead of swapping, so `:5,1d` deletes nothing);
+    /// this only absorbs a range that a caller widened after those checks.
+    fn clamp_range(
+        buf: &dyn crate::buffer::VimBuffer,
+        (first, last): (usize, usize),
+    ) -> (usize, usize) {
+        let last = last.min(buf.last_line());
+        (first.min(last), last)
     }
 
     /// `cmd` at the line start with a command boundary (end, space, `!`).
@@ -2563,7 +2572,7 @@ impl VimState {
             // audit5 A-1 — the engine parsed the whole part as one base and
             // E16'd, or searched from the cursor line).
             let cursor_line = ctx.buf.offset_to_line(vim.cursor.offset);
-            let buf_last = ctx.buf.line_count().saturating_sub(1);
+            let buf_last = ctx.buf.last_line();
             let unset_mark = |_name: &str| "E20: Mark not set".to_owned();
             let mark_line = |name: char| -> Result<usize, String> {
                 let valid = |name: char| {
@@ -2876,10 +2885,10 @@ impl VimState {
             return Ok((None, 0, line));
         }
         if range_part.trim_end() == "%" {
-            let last = ctx.buf.line_count().saturating_sub(1);
+            let last = ctx.buf.last_line();
             return Ok((Some((0, last)), 1, rest.trim_start()));
         }
-        let last = ctx.buf.line_count().saturating_sub(1);
+        let last = ctx.buf.last_line();
         let _cursor_line = ctx.buf.offset_to_line(vim.cursor.offset);
         // vim keeps only the LAST TWO addresses of a multi-address range
         // (9.1 probe: `:1,2,3d` on ['a','b','c','d'] deletes lines 2-3).
@@ -2959,8 +2968,7 @@ impl VimState {
         let count_token = args.trim_start_matches('!').trim();
         // an explicit count of 0 is E939 and nothing runs (audit E-A-24)
         if Self::explicit_zero_count(count_token).is_some() {
-            ctx.host.status_message("E939: Positive count required");
-            self.fail_replay(ctx);
+            self.report_error(ctx, "E939: Positive count required");
             return;
         }
         // a digit run saturates like :d/:y's count (vim accepts
@@ -3056,13 +3064,10 @@ impl VimState {
                 return;
             }
         }
-        let last = last.min(ctx.buf.line_count().saturating_sub(1));
-        let first = first.min(last);
+        let (first, last) = Self::clamp_range(ctx.buf, (first, last));
         let mut lines: Vec<String> = Vec::new();
         for line_no in first..=last {
-            let ls = ctx.buf.line_start(line_no);
-            let le = ctx.buf.line_end(line_no);
-            let text = ctx.buf.slice(ls..le);
+            let text = ctx.buf.line_content(line_no);
             let trimmed = text.trim_start();
             let text_width: usize = trimmed.chars().map(crate::buffer::char_display_width).sum();
             let new_line = match how {
@@ -3098,19 +3103,7 @@ impl VimState {
         if lines.is_empty() {
             return;
         }
-        let snap = self.snap_cursor_for_range_rewrite(ctx, first, last);
-        self.begin_edit();
-        let start = ctx.buf.line_start(first);
-        let end = ctx.buf.line_end(last);
-        let new_text = lines.join("\n");
-        self.edit_replace(ctx, start..end, &new_text);
-        self.end_edit(ctx);
-        // vim does not move the cursor line for the align family (audit A9
-        // — the engine dragged it to the range's first line); and it stays
-        // on the SAME CHARACTER through the re-pad (fuzz round35: the raw
-        // byte offset landed inside a CJK char once padding grew the line)
-        self.restore_cursor_after_range_rewrite(ctx, first, snap, end - start, new_text.len());
-        self.bump(ctx);
+        self.rewrite_line_range(ctx, first, last, &lines);
     }
 
     /// `:{range}pu[t] [x] [!]` — paste a register (default the unnamed one)
@@ -3128,11 +3121,46 @@ impl VimState {
         below: bool,
     ) {
         let name = register.unwrap_or(crate::registers::UNNAMED);
-        if self.regs().get_for_paste(name, ctx.host).is_none() {
-            ctx.host.status_message("E353: Nothing in register");
-            self.fail_replay(ctx);
+        let Some(data) = self.regs().get_for_paste(name, ctx.host) else {
+            // Each unresolvable register has its OWN vim error (register.c
+            // `get_spec_reg`): `"%`/`"#`/`":`/`"/`/`".` report E32/E23/E30/E35/
+            // E29 because the missing thing is the underlying state, not the
+            // slot. `=` with no remembered expression stays silent.
+            if let Some(message) = crate::registers::unset_read_message(name) {
+                self.report_error(ctx, &message);
+            }
             return;
-        }
+        };
+        self.ex_put_data(ctx, range, data, below);
+    }
+
+    /// `:put ={expr}` — the evaluated text pastes through the same body as a
+    /// register paste. vim feeds the expression result to `do_put` as a
+    /// one-shot fake register that is NOT installed in the `=` slot, so a later
+    /// `"=p` does not see it.
+    fn ex_put_text(
+        &mut self,
+        ctx: &mut Ctx,
+        range: Option<(usize, usize)>,
+        text: String,
+        below: bool,
+    ) {
+        let data = crate::registers::Register {
+            text,
+            kind: crate::registers::RegisterKind::Charwise,
+        };
+        self.ex_put_data(ctx, range, data, below);
+    }
+
+    /// The shared `:put` body: anchor on the range, paste `data` as WHOLE
+    /// lines, park the cursor on the last pasted line.
+    fn ex_put_data(
+        &mut self,
+        ctx: &mut Ctx,
+        range: Option<(usize, usize)>,
+        data: crate::registers::Register,
+        below: bool,
+    ) {
         let cur = ctx.buf.offset_to_line(self.cursor.offset);
         // `:0pu` = "below line 0" = above line 1: route it through the P
         // path, which inserts before the cursor line.
@@ -3149,11 +3177,13 @@ impl VimState {
         };
         let before_lines = ctx.buf.line_count();
         let gen = self.edit_generation;
-        self.cursor.offset = ctx.buf.line_start(anchor.min(ctx.buf.line_count() - 1));
+        self.cursor.offset = ctx.buf.line_start(anchor.min(ctx.buf.last_line()));
         self.begin_edit();
-        // reuse the normal-mode put machinery: it already handles
-        // linewise/charwise/blockwise registers and cursor placement
-        crate::ops::put(self, ctx, name, 1, below);
+        // reuse the normal-mode put machinery under its forced-linewise form:
+        // vim's `ex_put` passes PUT_LINE, which overrides the register TYPE, so
+        // `:put {char}` lands whole lines and an empty register lands one empty
+        // line (the plain `p`/`P` funnels keep the stored kind)
+        crate::ops::put_data(self, ctx, &data, 1, below, false, true);
         self.end_edit(ctx);
         self.bump_if_edited(ctx, gen);
         // `:put` parks the cursor on the LAST pasted line (`:h :put` —
@@ -3170,19 +3200,14 @@ impl VimState {
             };
             self.cursor.offset = ctx
                 .buf
-                .first_non_blank(last_pasted.min(ctx.buf.line_count() - 1));
+                .first_non_blank(last_pasted.min(ctx.buf.last_line()));
             self.cursor.desired_col = None;
         }
-        // do_put's msgmore(nr_lines): a LINEWISE paste of more than 'report'
-        // lines reports "N more lines" (charwise pastes never report) —
-        // audit E-A-18
-        if self
-            .regs()
-            .get(name)
-            .is_some_and(|r| r.kind == crate::registers::RegisterKind::Linewise)
-        {
-            self.msgmore(ctx, pasted as isize);
-        }
+        // do_put's unconditional msgmore(nr_lines): `:put` reports "N more
+        // lines" for ANY register type, since PUT_LINE made it a line paste
+        // (vim 9.1: `:put c` with charwise 3-line @c says "3 more lines"). The
+        // threshold inside msgmore is what silences a one- or two-line paste.
+        self.msgmore(ctx, pasted as isize);
     }
 
     /// `:retab [n] [!]` — re-express whitespace runs that CONTAIN a tab to
@@ -3210,14 +3235,11 @@ impl VimState {
             }
         };
         let old_ts = self.options.tabstop.max(1);
-        let last = last.min(ctx.buf.line_count().saturating_sub(1));
-        let first = first.min(last);
+        let (first, last) = Self::clamp_range(ctx.buf, (first, last));
         let mut any_change = false;
         let mut lines: Vec<String> = Vec::new();
         for line_no in first..=last {
-            let ls = ctx.buf.line_start(line_no);
-            let le = ctx.buf.line_end(line_no);
-            let text = ctx.buf.slice(ls..le);
+            let text = ctx.buf.line_content(line_no);
             // `'expandtab'` forces the re-expressed runs to spaces; `!`
             // only EXTENDS the retab to pure-space runs (under noet they
             // fold INTO tabs — `:retab! 0` on 8 spaces at ts=8 = `\tab`,
@@ -3270,6 +3292,21 @@ impl VimState {
         if !any_change {
             return;
         }
+        self.rewrite_line_range(ctx, first, last, &lines);
+    }
+
+    /// Replace the whole `[first, last]` line range with `lines` and keep the
+    /// cursor where it was — the shared body of the Ex commands that REWRITE
+    /// the range's text as one block (`:retab`, `:ce`/`:ri`/`:le`).
+    ///
+    /// The order is the point: snapshot the cursor's line+display-column
+    /// BEFORE the edit (vim leaves the cursor ON the ORIGINAL character for
+    /// these commands — audit A9 for the align family, `:h :retab`'s
+    /// marks-adjust semantics for retab), one undo group around the replace,
+    /// then restore from the snapshot rather than from the raw byte offset
+    /// (fuzz round35: once the byte layout shifts, a stored offset can land
+    /// INSIDE a multibyte char).
+    fn rewrite_line_range(&mut self, ctx: &mut Ctx, first: usize, last: usize, lines: &[String]) {
         let snap = self.snap_cursor_for_range_rewrite(ctx, first, last);
         self.begin_edit();
         let start = ctx.buf.line_start(first);
@@ -3277,9 +3314,6 @@ impl VimState {
         let new_text = lines.join("\n");
         self.edit_replace(ctx, start..end, &new_text);
         self.end_edit(ctx);
-        // Cursor stays on the original character (`:h :retab`'s marks-adjust
-        // semantics; fuzz round35 caught a raw offset landing inside a CJK
-        // character)
         self.restore_cursor_after_range_rewrite(ctx, first, snap, end - start, new_text.len());
         self.bump(ctx);
     }
@@ -3400,15 +3434,13 @@ impl VimState {
                 }
             } else {
                 // forceit takes no argument (vim E474, no trailing name)
-                ctx.host.status_message("E474: Invalid argument");
-                self.fail_replay(ctx);
+                self.report_error(ctx, "E474: Invalid argument");
             }
             return;
         }
         if arg.is_empty() {
             // vim's E471 (audit A11 — the engine silently did nothing)
-            ctx.host.status_message("E471: Argument required");
-            self.fail_replay(ctx);
+            self.report_error(ctx, "E471: Argument required");
             return;
         }
         let chars: Vec<char> = arg.chars().collect();
@@ -3431,9 +3463,7 @@ impl VimState {
                     };
                     if !class_ok || to.unwrap() < c {
                         let tail: String = chars[i..].iter().copied().collect();
-                        ctx.host
-                            .status_message(&format!("E475: Invalid argument: {tail}"));
-                        self.fail_replay(ctx);
+                        self.report_error(ctx, &format!("E475: Invalid argument: {tail}"));
                         return;
                     }
                     for ch in c..=to.unwrap() {
@@ -3460,9 +3490,7 @@ impl VimState {
                 i += 1;
             } else {
                 let tail: String = chars[i..].iter().copied().collect();
-                ctx.host
-                    .status_message(&format!("E475: Invalid argument: {tail}"));
-                self.fail_replay(ctx);
+                self.report_error(ctx, &format!("E475: Invalid argument: {tail}"));
                 return;
             }
         }
@@ -3474,13 +3502,9 @@ impl VimState {
     /// line structure). `sh -c`, like vim's own filter spawn.
     fn run_shell_filter(&mut self, ctx: &mut Ctx, span: &crate::ops::OpSpan, command: &str) {
         use std::io::Write;
-        let first_line = ctx.buf.offset_to_line(span.start);
-        let last_line = crate::ops::last_line_of_span(ctx.buf, span);
+        let (first_line, last_line) = span.lines(ctx.buf);
         let start = ctx.buf.line_start(first_line);
-        let end = ctx
-            .buf
-            .line_range(last_line.min(ctx.buf.line_count() - 1))
-            .end;
+        let end = ctx.buf.line_range(last_line.min(ctx.buf.last_line())).end;
         let input = ctx.buf.slice(start..end);
         let output = std::process::Command::new("sh")
             .arg("-c")
@@ -3513,8 +3537,7 @@ impl VimState {
                 }
             });
         let Ok((output, failed_code)) = output else {
-            ctx.host.status_message("E977: Cannot run filter command");
-            self.fail_replay(ctx);
+            self.report_error(ctx, "E977: Cannot run filter command");
             return;
         };
         if let Some(code) = failed_code {
@@ -3532,8 +3555,7 @@ impl VimState {
         self.begin_edit();
         self.edit_replace(ctx, start..end, &text);
         self.end_edit(ctx);
-        self.cursor.offset = crate::buffer::clamp_cursor(ctx.buf, start);
-        self.cursor.desired_col = None;
+        self.land_cursor(ctx.buf, start);
         if self.edit_generation != gen {
             self.bump(ctx);
             ctx.host.changed();
@@ -3550,13 +3572,10 @@ impl VimState {
             .filter(|c| !c.is_whitespace())
             .find(|c| !matches!(c, '!' | 'i' | 'u' | 'n'))
         {
-            ctx.host
-                .status_message(&format!("E475: Invalid argument: {bad}"));
-            self.fail_replay(ctx);
+            self.report_error(ctx, &format!("E475: Invalid argument: {bad}"));
             return;
         }
-        let last = last.min(ctx.buf.line_count().saturating_sub(1));
-        let first = first.min(last);
+        let (first, last) = Self::clamp_range(ctx.buf, (first, last));
         let reverse = flags.contains('!');
         let ignore_case = flags.contains('i');
         let unique = flags.contains('u');
@@ -3749,9 +3768,7 @@ impl VimState {
         // vim 9.1 quotes ONLY the offending tail (audit A15 — the raw-line
         // suffix came from a misread round-14 oracle). An E488 during a
         // replay is a HARD failure (backlog 4 — error aborts, beep continues).
-        ctx.host
-            .status_message(&format!("E488: Trailing characters: {token}"));
-        self.fail_replay(ctx);
+        self.report_error(ctx, &format!("E488: Trailing characters: {token}"));
     }
 
     /// `:{range}y[ank] [x] [count]` — yank the range's lines into a register
@@ -3763,8 +3780,7 @@ impl VimState {
     fn ex_yank_lines(&mut self, ctx: &mut Ctx, (first, last): (usize, usize), args: &str) {
         // an explicit count of 0 is E939 and nothing runs (audit E-A-22)
         if Self::explicit_zero_count(args).is_some() {
-            ctx.host.status_message("E939: Positive count required");
-            self.fail_replay(ctx);
+            self.report_error(ctx, "E939: Positive count required");
             return;
         }
         let (register, count) = match Self::parse_reg_count(args) {
@@ -3814,7 +3830,7 @@ impl VimState {
         (first, last): (usize, usize),
         register: Option<char>,
     ) {
-        let last = last.min(ctx.buf.line_count().saturating_sub(1));
+        let last = last.min(ctx.buf.last_line());
         let start = ctx.buf.line_start(first);
         let end = ctx.buf.line_range(last).end;
         if start >= end {
@@ -3837,7 +3853,7 @@ impl VimState {
         );
         // cursor BEFORE bump: the changelist / `.` mark record the line that
         // took the deleted lines' place, not the pre-command cursor
-        let below = ctx.buf.line_count().saturating_sub(1);
+        let below = ctx.buf.last_line();
         let line = first.min(below);
         self.cursor.offset = ctx.buf.first_non_blank(line);
         self.cursor.desired_col = None;
@@ -4053,28 +4069,26 @@ impl VimState {
     fn ex_mark(&mut self, ctx: &mut Ctx, range: Option<(usize, usize)>, arg: &str, _line: &str) {
         let arg = arg.trim();
         if arg.is_empty() {
-            ctx.host.status_message("E471: Argument required");
-            self.fail_replay(ctx);
+            self.report_error(ctx, "E471: Argument required");
             return;
         }
         let mut chars = arg.chars();
         let name = chars.next().unwrap();
         if chars.next().is_some() {
-            ctx.host
-                .status_message(&format!("E488: Trailing characters: {arg}"));
-            self.fail_replay(ctx);
+            self.report_error(ctx, &format!("E488: Trailing characters: {arg}"));
             return;
         }
         if !(name.is_ascii_alphabetic() || matches!(name, '^' | '.' | '[' | ']')) {
-            ctx.host
-                .status_message("E191: Argument must be a letter or forward/backward quote");
-            self.fail_replay(ctx);
+            self.report_error(
+                ctx,
+                "E191: Argument must be a letter or forward/backward quote",
+            );
             return;
         }
         let line_no = range
             .map(|(_, b)| b)
             .unwrap_or_else(|| ctx.buf.offset_to_line(self.cursor.offset))
-            .min(ctx.buf.line_count().saturating_sub(1));
+            .min(ctx.buf.last_line());
         let off = ctx.buf.first_non_blank(line_no);
         self.marks.set(name, off);
     }
@@ -4097,7 +4111,7 @@ impl VimState {
         let line_no = range
             .map(|(_, b)| b)
             .unwrap_or_else(|| ctx.buf.offset_to_line(self.cursor.offset))
-            .min(ctx.buf.line_count().saturating_sub(1));
+            .min(ctx.buf.last_line());
         self.cursor.offset = ctx.buf.first_non_blank(line_no);
         self.cursor.desired_col = None;
         for raw in content.split('\n') {
@@ -4286,13 +4300,11 @@ impl VimState {
             Ok(d) if d <= count => d,
             // an in-range-looking address past the buffer is E16 too
             Ok(_) => {
-                ctx.host.status_message("E16: Invalid range");
-                self.fail_replay(ctx);
+                self.report_error(ctx, "E16: Invalid range");
                 return;
             }
             Err(msg) => {
-                ctx.host.status_message(&msg);
-                self.fail_replay(ctx);
+                self.report_error(ctx, &msg);
                 return;
             }
         };
@@ -4301,9 +4313,7 @@ impl VimState {
         let block_len = last - first + 1;
         if !copy {
             if dest0 >= line1 && dest0 < line2 {
-                ctx.host
-                    .status_message("E134: Cannot move a range of lines into itself");
-                self.fail_replay(ctx);
+                self.report_error(ctx, "E134: Cannot move a range of lines into itself");
                 return;
             }
             if dest0 == line1 - 1 || dest0 == line2 {
@@ -4313,9 +4323,7 @@ impl VimState {
                 } else {
                     dest0 + block_len
                 };
-                let line = target
-                    .saturating_sub(1)
-                    .min(ctx.buf.line_count().saturating_sub(1));
+                let line = target.saturating_sub(1).min(ctx.buf.last_line());
                 self.cursor.offset = ctx.buf.first_non_blank(line);
                 self.cursor.desired_col = None;
                 return;
@@ -4374,9 +4382,7 @@ impl VimState {
         } else {
             dest0 + block_len
         };
-        let line = target
-            .saturating_sub(1)
-            .min(ctx.buf.line_count().saturating_sub(1));
+        let line = target.saturating_sub(1).min(ctx.buf.last_line());
         self.cursor.offset = ctx.buf.first_non_blank(line);
         self.cursor.desired_col = None;
         self.bump(ctx);
@@ -4412,8 +4418,7 @@ impl VimState {
         } else {
             match count_str.parse::<usize>() {
                 Ok(0) => {
-                    ctx.host.status_message("E939: Positive count required");
-                    self.fail_replay(ctx);
+                    self.report_error(ctx, "E939: Positive count required");
                     return;
                 }
                 Ok(n) => n,
@@ -4425,8 +4430,7 @@ impl VimState {
             (c, c)
         });
         let (first, last) = Self::reanchor_range(ctx.buf, base, count);
-        let last = last.min(ctx.buf.line_count().saturating_sub(1));
-        let first = first.min(last);
+        let (first, last) = Self::clamp_range(ctx.buf, (first, last));
         self.begin_edit();
         for line in first..=last {
             for _ in 0..amount {
@@ -4529,9 +4533,7 @@ impl VimState {
                 match self.options.describe(name) {
                     Some(text) => ctx.host.status_message(&text),
                     None => {
-                        ctx.host
-                            .status_message(&format!("E518: Unknown option: {arg}"));
-                        self.fail_replay(ctx);
+                        self.report_error(ctx, &format!("E518: Unknown option: {arg}"));
                         return;
                     }
                 }
@@ -4588,8 +4590,7 @@ impl VimState {
                         // bad operand / E487 negative result), quoting the
                         // whole argument like vim
                         Err(message) => {
-                            ctx.host.status_message(&message);
-                            self.fail_replay(ctx);
+                            self.report_error(ctx, &message);
                             return;
                         }
                     }
@@ -4612,8 +4613,7 @@ impl VimState {
                         // unknown names take the shared E518 arm below with
                         // the full `arg` quoted (vim: E518 quotes `foo=1`)
                         Err(message) => {
-                            ctx.host.status_message(&message);
-                            self.fail_replay(ctx);
+                            self.report_error(ctx, &message);
                             return;
                         }
                     }
@@ -4648,9 +4648,7 @@ impl VimState {
             if !ok {
                 // vim's message channel, not a bare bell (9.1: `:set foo` →
                 // "E518: Unknown option: foo" and nothing after it runs)
-                ctx.host
-                    .status_message(&format!("E518: Unknown option: {arg}"));
-                self.fail_replay(ctx);
+                self.report_error(ctx, &format!("E518: Unknown option: {arg}"));
                 return;
             }
             applied = true;

@@ -41,8 +41,15 @@ pub struct ExInvocation {
 }
 
 impl ExInvocation {
-    /// The range clamped to the buffer, or the command's default when none
-    /// was typed: a single line = the cursor line, two = the whole buffer.
+    /// The typed range clamped to the buffer's lines, or the cursor's own
+    /// line as a single-line range when no `[range]` was typed (vim's default
+    /// for most line commands; commands whose default is the whole buffer,
+    /// like `:sort`, consult [`ExInvocation::range`] / `addr_count` instead).
+    ///
+    /// Convenience for HOST handlers — the engine's built-ins each apply their
+    /// own default-range rule (some, like `:sort`, default to the whole buffer
+    /// instead of the cursor line) and never route through this type, so
+    /// nothing in-crate calls it.
     pub fn resolved_range(
         &self,
         vim: &VimState,
@@ -50,7 +57,7 @@ impl ExInvocation {
     ) -> (usize, usize) {
         match self.range {
             Some(r) => {
-                let last = buf.line_count().saturating_sub(1);
+                let last = buf.last_line();
                 (r.0.min(last), r.1.min(last))
             }
             None => {

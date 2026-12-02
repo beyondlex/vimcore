@@ -9,8 +9,8 @@
 //! - [`VimHostRo`] — the VIEWING half only, for a read-only host (diff
 //!   viewer, log pager): no undo stack, no save, no buffer cycling, no
 //!   clipboard reads. [`VimState::handle_key_ro`](crate::state::VimState::handle_key_ro)
-//!   drives it through [`RoHost`], which adapts it back onto [`VimHost`] so
-//!   the engine keeps ONE key pipeline (PLAN_READONLY P1-B).
+//!   drives it through [`RoHost`], which adapts it back onto [`VimHost`]: one
+//!   key pipeline serves both host kinds, so no read-only fork of it exists.
 //!
 //! Editing hosts are unaffected: [`VimHost`] keeps every method it has
 //! always had, and the read-only path is opt-in per call.
@@ -205,8 +205,9 @@ pub trait VimHost {
         HostCapabilities::default()
     }
 
-    /// The buffer's name for status UI (v1; `%` register support comes with
-    /// expression registers). Optional.
+    /// The buffer's name for the status UI, and what `"%` reads (see
+    /// [`crate::registers::Registers::get_for_paste`]). An empty name means no
+    /// file backs this buffer, and `"%` then reads as empty. Optional.
     fn buffer_name(&self) -> &str {
         ""
     }

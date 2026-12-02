@@ -1,6 +1,6 @@
 //! Insert-mode key handling.
 //!
-//! Printable characters intentionally return [`KeyResult::Unknown`] (unless an
+//! Printable characters intentionally return [`crate::KeyResult::Unknown`] (unless an
 //! insert-mode mapping wants them): the host's IME path owns text input, so
 //! composition (Chinese/Japanese input, accents, ...) keeps working. Text
 //! arrives back through [`VimState::insert_text_at_cursor`].

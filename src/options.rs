@@ -1,7 +1,8 @@
 //! The option subset the engine reads.
 //!
 //! Options are plain data on the engine (vim's "global" scope only for v1).
-//! Hosts can expose `:set`-style UI later; the engine only needs the values.
+//! The built-in `:set` command reads and writes them here; a host that keeps
+//! its own config layer only has to push values in through these setters.
 
 /// Boolean options and their vim aliases — the single source of truth for
 /// `set_boolean`, `bool_option` and the `no<name>` prefix check in the rc
@@ -76,7 +77,7 @@ pub fn split_set_operator(arg: &str) -> Option<(&str, char, &str)> {
 /// back to DECIMAL for the whole literal (`ts=09` → 9; `ts=010` → 8, 9.1
 /// probes). The whole string must parse; overflow saturates. `None` = no
 /// number (E521 at the call site).
-pub fn parse_vim_number(s: &str) -> Option<i64> {
+pub(crate) fn parse_vim_number(s: &str) -> Option<i64> {
     let (neg, digits) = match s.strip_prefix('-') {
         Some(d) => (true, d),
         None => (false, s),
@@ -126,15 +127,6 @@ pub fn parse_vim_number(s: &str) -> Option<i64> {
         n
     })
 }
-
-/// Defaults for `:set {name}&` — mirrors [`Options::default`]. Keep the two
-/// in sync (a drift makes `ts&` reset to a non-default value).
-const VALUE_DEFAULTS: &[(&str, usize)] = &[
-    ("tabstop", 4),
-    ("shiftwidth", 4),
-    ("textwidth", 78),
-    ("scrolloff", 4),
-];
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -348,45 +340,32 @@ impl Options {
     /// `:set {name}&` — reset a numeric option to its default.
     /// False when the name is unknown.
     pub fn reset_value(&mut self, name: &str) -> bool {
+        // The default comes from [`Options::default`] itself and the write goes
+        // through the validated plain-set path, so the numeric names live in
+        // exactly one place each ([`VALUE_TABLE`] and the two matches) and
+        // `:set {name}&` can no longer reset to a stale literal. Every default
+        // is inside the plain-set ceilings (ts=4 < 9999, the rest < 1e6), so the
+        // `is_ok` below can only be false for a name the table does not know.
         let Some(canon) = canonical_value(name) else {
             return false;
         };
-        let Some((_, default)) = VALUE_DEFAULTS.iter().find(|(n, _)| *n == canon) else {
-            return false;
-        };
-        match canon {
-            "tabstop" => self.tabstop = *default,
-            "shiftwidth" => self.shiftwidth = *default,
-            "textwidth" => self.textwidth = *default,
-            "scrolloff" => self.scrolloff = *default,
-            _ => unreachable!("VALUE_TABLE and this match are out of sync"),
-        }
-        true
+        let default = Self::default().value_of(canon);
+        self.set_value(name, &default.to_string()).is_ok()
     }
 
     /// `:set {bool}&` — reset a boolean option to its default (audit H1;
     /// the `&` suffix used to fall through to E518 for booleans because only
     /// the numeric reset existed). False when the name is unknown.
     pub fn reset_boolean(&mut self, name: &str) -> bool {
-        let Some(canon) = canonical_bool(name) else {
+        // Same shape as [`Options::reset_value`]: the default value is READ from
+        // a fresh default instance and written back through `set_boolean`, so an
+        // added option needs its arm in the get/set pair only. Unknown names
+        // (and, defensively, options missing from one of the two matches)
+        // report false like the old explicit arms.
+        let Some(default) = Self::default().bool_option(name) else {
             return false;
         };
-        let defaults = Options::default();
-        match canon {
-            "number" => self.number = defaults.number,
-            "relativenumber" => self.relativenumber = defaults.relativenumber,
-            "expandtab" => self.expandtab = defaults.expandtab,
-            "autoindent" => self.autoindent = defaults.autoindent,
-            "ignorecase" => self.ignorecase = defaults.ignorecase,
-            "smartcase" => self.smartcase = defaults.smartcase,
-            "hlsearch" => self.hlsearch = defaults.hlsearch,
-            "incsearch" => self.incsearch = defaults.incsearch,
-            "showmode" => self.showmode = defaults.showmode,
-            "showcmd" => self.showcmd = defaults.showcmd,
-            "lisp" => self.lisp = defaults.lisp,
-            _ => unreachable!("BOOL_TABLE and this match are out of sync"),
-        }
-        true
+        self.set_boolean(name, default)
     }
 
     fn value_of(&self, canon: &str) -> usize {
@@ -442,25 +421,14 @@ impl Options {
     /// pinned the engine's choice of its own defaults; the engine used to
     /// LIST the options instead of resetting them.
     pub fn reset_all(&mut self) {
-        let defaults = Options::default();
-        self.number = defaults.number;
-        self.relativenumber = defaults.relativenumber;
-        self.expandtab = defaults.expandtab;
-        self.autoindent = defaults.autoindent;
-        self.ignorecase = defaults.ignorecase;
-        self.smartcase = defaults.smartcase;
-        self.hlsearch = defaults.hlsearch;
-        self.incsearch = defaults.incsearch;
-        self.showmode = defaults.showmode;
-        self.showcmd = defaults.showcmd;
-        self.lisp = defaults.lisp;
-        self.tabstop = defaults.tabstop;
-        self.shiftwidth = defaults.shiftwidth;
-        self.textwidth = defaults.textwidth;
-        self.scrolloff = defaults.scrolloff;
+        // Every field to its `Default` value: assigning the whole struct is what
+        // keeps a newly added option from being silently skipped by `:set all&`
+        // (the old field-by-field copy listed all 15 by hand).
+        *self = Self::default();
     }
 
-    /// `:set` with no arguments: every option, rendered like [`describe`].
+    /// `:set` with no arguments: every option, rendered like
+    /// [`Options::describe`].
     pub fn describe_all(&self) -> Vec<String> {
         let mut out: Vec<String> = BOOL_TABLE
             .iter()

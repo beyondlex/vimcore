@@ -6,10 +6,10 @@
 use crate::buffer::VimBuffer;
 use crate::state::{Ctx, VimState};
 use crate::word::is_word_char;
-use regex::RegexBuilder;
+use regex::{Regex, RegexBuilder};
 use std::ops::Range;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct SearchState {
     pub pattern: Option<String>,
     pub forward: bool,
@@ -27,6 +27,111 @@ pub struct SearchState {
     /// `last_matches` is never trusted from the cache: `:noh` empties it
     /// without an edit, and `n` must still jump (and re-arm highlights).
     pub matches_generation: Option<u64>,
+    /// Memoized forms of [`compile`]: recently compiled patterns with the
+    /// effective case-insensitivity each was built with, most recent first.
+    ///
+    /// WHY: compiling costs 7-700 us while a scan of a normal buffer is
+    /// microseconds, and the engine re-derives the SAME pattern on every
+    /// incsearch keystroke, every `n`/`N` cache miss and every hlsearch
+    /// refresh — pure repeated cost. Several entries (not just the current
+    /// pattern) because a prompt edits the pattern in place: typing then
+    /// backspacing walks `foo` → `fo` → `foo` again, and `*`/`#` alternates
+    /// with the typed pattern. The list is capped at [`MAX_COMPILED`] so a
+    /// long session of distinct searches cannot grow the state; the cache is
+    /// dropped with the search state, so it never outlives the pattern set it
+    /// belongs to.
+    ///
+    /// The case flag rides IN the key because it is part of `compile()`'s
+    /// input: `ignorecase`/`smartcase` (or an inline `\c`/`\C`) can flip for
+    /// one and the same pattern text, and reusing a regex compiled under the
+    /// other setting would search with the wrong case rules.
+    ///
+    /// A lock rather than a plain field because [`all_matches`] reaches it
+    /// through `&VimState` (a signature its callers depend on), and a
+    /// `Mutex` — unlike `RefCell` — keeps the search state `Send + Sync` for
+    /// hosts that move the engine between threads. Uncontended it is tens of
+    /// nanoseconds against that 7-700 us compile. `Debug` is manual (a derived
+    /// one would dump the whole program automaton) and `PartialEq` compares the
+    /// visible fields only: the memo is not state.
+    compiled: std::sync::Mutex<Vec<CompiledPattern>>,
+}
+
+/// How many compiled patterns [`SearchState`] memoizes. Small and fixed: the
+/// working set is the current pattern plus the handful a prompt walks through,
+/// and every entry pins a compiled automaton.
+pub const MAX_COMPILED: usize = 8;
+
+/// [`SearchState::compiled`] entry: a regex paired with the pattern text and
+/// case mode it was built from.
+#[derive(Clone)]
+struct CompiledPattern {
+    pattern: String,
+    case_insensitive: bool,
+    re: Regex,
+}
+
+impl std::fmt::Debug for CompiledPattern {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompiledPattern")
+            .field("pattern", &self.pattern)
+            .field("case_insensitive", &self.case_insensitive)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for SearchState {
+    fn eq(&self, other: &Self) -> bool {
+        self.pattern == other.pattern
+            && self.forward == other.forward
+            && self.offset == other.offset
+            && self.last_matches == other.last_matches
+            && self.last_found_match == other.last_found_match
+            && self.matches_generation == other.matches_generation
+    }
+}
+
+impl Clone for SearchState {
+    fn clone(&self) -> Self {
+        SearchState {
+            pattern: self.pattern.clone(),
+            forward: self.forward,
+            offset: self.offset,
+            last_matches: self.last_matches.clone(),
+            last_found_match: self.last_found_match.clone(),
+            matches_generation: self.matches_generation,
+            // a copy of the memo, not a shared list: two states that are
+            // allowed to diverge must not start writing through one cache
+            compiled: std::sync::Mutex::new(self.compiled_snapshot()),
+        }
+    }
+}
+
+impl SearchState {
+    /// A snapshot of the memoized regexes, for cloning.
+    fn compiled_snapshot(&self) -> Vec<CompiledPattern> {
+        self.compiled
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// The memoized patterns as `(pattern text, effective case-insensitivity)`,
+    /// most recently used first.
+    ///
+    /// Read-only and cheap enough for a keystroke-rate call: it exists so a
+    /// caller (or a test) can verify the memo's KEY is that pair rather than the
+    /// pattern text alone, and that its size stays bounded by
+    /// [`MAX_COMPILED`] — the two properties that make a repeated pattern
+    /// compile once without ever answering from a regex built under a different
+    /// case mode.
+    pub fn compiled_memo(&self) -> Vec<(String, bool)> {
+        self.compiled
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .map(|e| (e.pattern.clone(), e.case_insensitive))
+            .collect()
+    }
 }
 
 impl Default for SearchState {
@@ -38,12 +143,11 @@ impl Default for SearchState {
             last_matches: Vec::new(),
             last_found_match: None,
             matches_generation: None,
+            compiled: std::sync::Mutex::new(Vec::new()),
         }
     }
 }
 
-/// Regex options come from the engine's case options; the builder itself
-/// never fails to construct (only `.build()` can reject a bad pattern).
 /// Parsed `/pat/{offset}` tail: which match end anchors the cursor, a
 /// CHARACTER shift from that anchor and a LINE shift.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,17 +234,234 @@ pub fn parse_search_offset(spec: &str) -> Option<SearchOffset> {
     })
 }
 
+/// The builder recipe with the case mode the options imply — see the private
+/// `builder()` for the whole recipe. Never fails to construct; only
+/// `.build()` can reject a bad pattern.
+///
+/// No in-crate caller needs the unbuilt form: every search/`:s` path goes
+/// through [`compiled_with`], which applies the same recipe and memoizes the
+/// regex. Kept public as the builder-level entry point for hosts that must
+/// tweak a flag the memoized key does not cover (an override there would make
+/// two different automata share one memo key — see [`compiled_with`]).
 pub fn compile(vim: &VimState, pattern: &str) -> RegexBuilder {
-    let mut builder = RegexBuilder::new(pattern);
+    builder(pattern, vim.options.case_insensitive_for(pattern))
+}
+
+/// vim's inline case flags (`:h /string`): `\c` makes the WHOLE pattern
+/// case-insensitive, `\C` case-sensitive.
+///
+/// The NFA compiler collects them into `regflags` while walking the pattern
+/// (`src/regexp_nfa.c` `nfa_regmatch`'s escape arm — `case Magic('c'):
+/// regflags |= RF_ICASE` / `case Magic('C'): regflags |= RF_NOICASE`) and the
+/// matcher then OVERRULES the option-derived mode (`regexp_nfa.c` "If pattern
+/// contains \c or \C: overrule value of rex.reg_ic"). The two flags are
+/// separate bits and `\c` is tested FIRST, so when both appear `\c` wins
+/// regardless of order — 9.1 oracle, `:set noic` on `Alpha\nbeta`:
+/// `/ALPHA\c` matches, `/ALPHA\C` does not, and both `/ALPHA\c\C` and
+/// `/ALPHA\C\c` match.
+///
+/// Two shapes are NOT flags: a doubled backslash (`a\\c` is literal
+/// backslash + `c` — the escape consumes the following backslash, oracle
+/// `/a\\c` on `a\cb` does not match `ACB`), and anything inside a bracket set
+/// (`[x\c]` behaves exactly like `[xc]`, so it stays case-sensitive).
+///
+/// Returns `None` when the pattern carries neither flag.
+pub fn inline_case_flag(pattern: &str) -> Option<bool> {
+    let mut in_class = false;
+    let mut insensitive = false;
+    let mut sensitive = false;
+    let bytes = pattern.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            // an escape pair is skipped whole, which is what makes `\\c`
+            // (literal backslash + c) invisible to the flag scan
+            b'\\' => {
+                if i + 1 < bytes.len() {
+                    if !in_class {
+                        match bytes[i + 1] {
+                            b'c' => insensitive = true,
+                            b'C' => sensitive = true,
+                            _ => {}
+                        }
+                    }
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            b'[' => {
+                in_class = true;
+                i += 1;
+            }
+            b']' => {
+                in_class = false;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    if insensitive {
+        Some(true)
+    } else if sensitive {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The whole builder recipe: a pattern plus the case mode is all that varies, so
+/// both [`compile`] and the memo go through here and a cached regex is, by
+/// construction, the same automaton a fresh compile would yield.
+///
+/// This is also where the inline `\c`/`\C` flags are applied, so that ONE
+/// place serves every caller (prompt search, `n`/`N`, hlsearch, `:g`, `:s`):
+/// the flag is stripped from the text RE2 sees — RE2 rejects `\c` outright, so
+/// an unstripped pattern used to fail to compile and report a search miss —
+/// and it overrides the caller's case mode. Stripping keeps the derived mode a
+/// pure function of the raw pattern text, which is what makes the
+/// [`compiled_with`] memo key sound: the same raw pattern always yields the
+/// same automaton.
+///
+/// Inside a bracket set the flag bytes are left ALONE, so RE2 reports its own
+/// "unrecognized escape" error there where vim would read a literal `c`
+/// (documented divergence: the engine's RE2 search dialect).
+fn builder(pattern: &str, case_insensitive: bool) -> RegexBuilder {
+    let stripped;
+    let (text, case_insensitive) = match inline_case_flag(pattern) {
+        None => (pattern, case_insensitive),
+        Some(inline) => {
+            stripped = strip_inline_case_flags(pattern);
+            (stripped.as_ref(), inline)
+        }
+    };
+    let mut builder = RegexBuilder::new(text);
+    builder.case_insensitive(case_insensitive).multi_line(true);
     builder
-        .case_insensitive(vim.options.case_insensitive_for(pattern))
-        .multi_line(true);
-    builder
+}
+
+/// The [`inline_case_flag`] scan again, this time REMOVING the flag escapes
+/// outside a bracket set (every other byte is copied verbatim). Only called
+/// when the scan found a flag, so a pattern without one pays nothing.
+fn strip_inline_case_flags(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut in_class = false;
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.peek() {
+                Some('\\') => {
+                    out.push_str("\\\\");
+                    chars.next();
+                }
+                Some('c' | 'C') if !in_class => {
+                    // the flag belongs to the engine, not to the automaton
+                    chars.next();
+                }
+                Some(_) => out.push('\\'),
+                None => out.push('\\'),
+            }
+            continue;
+        }
+        match c {
+            '[' => in_class = true,
+            ']' => in_class = false,
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// [`compile`]'s builder plus `.build()`, using the case mode the options imply.
+fn compiled(vim: &VimState, pattern: &str) -> Result<Regex, regex::Error> {
+    compiled_with(vim, pattern, vim.options.case_insensitive_for(pattern))
+}
+
+/// The memoized form of [`compile`] with the case mode supplied by the caller
+/// instead of read from the options.
+///
+/// This is the memo's real key: the pattern text plus the one flag
+/// [`compile`] varies by. It is public because `:s` derives that flag from its
+/// own `i`/`I` flags rather than from `ignorecase`/`smartcase`, so it needs the
+/// same cache under a different key. A caller may use it only where [`compile`]
+/// is the whole builder recipe — any further per-call builder override would
+/// make two different regexes share one key and answer a scan with the wrong
+/// automaton.
+///
+/// An entry is reused only when BOTH the pattern text and the case mode match,
+/// and a hit moves to the front of the list so the working set survives. A
+/// pattern that fails to compile is never cached, so an invalid pattern reports
+/// the same error as before the cache existed (callers see `Err`, and
+/// [`all_matches`] still yields an empty list).
+pub fn compiled_with(
+    vim: &VimState,
+    pattern: &str,
+    case_insensitive: bool,
+) -> Result<Regex, regex::Error> {
+    // A poisoned lock still guards a valid list: the only way to poison it is
+    // a panic on another thread mid-assignment, and silently losing the memo
+    // beats panicking inside a keystroke handler.
+    let mut memo = vim
+        .search
+        .compiled
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(i) = memo
+        .iter()
+        .position(|e| e.pattern == pattern && e.case_insensitive == case_insensitive)
+    {
+        if i > 0 {
+            let hit = memo.remove(i);
+            let re = hit.re.clone();
+            memo.insert(0, hit);
+            return Ok(re);
+        }
+        // hand out a clone rather than a guard: the whole-buffer scan that
+        // follows must not hold the lock, since a host may re-enter the engine
+        // from a callback while it is held
+        return Ok(memo[0].re.clone());
+    }
+    // built from the caller's flag rather than from `compile`, so an explicit
+    // case mode cannot be quietly replaced by the option-driven one
+    let re = builder(pattern, case_insensitive).build()?;
+    memo.insert(
+        0,
+        CompiledPattern {
+            pattern: pattern.to_owned(),
+            case_insensitive,
+            re: re.clone(),
+        },
+    );
+    memo.truncate(MAX_COMPILED);
+    Ok(re)
+}
+
+/// Re-scan the whole buffer into `last_matches` unless the cache already
+/// covers the current edit generation.
+///
+/// The generation check is what makes a run of `n`/`N` keystrokes O(1) instead
+/// of O(buffer) on large files: every edit bumps `edit_generation` (the
+/// `VimState::edit_*` funnels), so the scan reruns exactly once after a change.
+/// An empty result IS a valid cache entry at the current generation — `:noh`
+/// clears both the list and the generation rather than leaving a stale empty
+/// list (see [`SearchState::matches_generation`]).
+///
+/// Callers borrow `vim.search.last_matches` afterwards, so this refreshes in
+/// place instead of returning the list (a returned Vec would clone every match
+/// on every keypress).
+fn ensure_cached_matches(vim: &mut VimState, buf: &dyn VimBuffer, pattern: &str) {
+    if vim.search.matches_generation == Some(vim.edit_generation) {
+        return;
+    }
+    let matches = all_matches(vim, buf, pattern);
+    vim.search.matches_generation = Some(vim.edit_generation);
+    vim.search.last_matches = matches;
 }
 
 /// Find all matches of `pattern`, with a limit guard on pathological input.
 pub fn all_matches(vim: &VimState, buf: &dyn VimBuffer, pattern: &str) -> Vec<Range<usize>> {
-    let Ok(re) = compile(vim, pattern).build() else {
+    let Ok(re) = compiled(vim, pattern) else {
         return Vec::new();
     };
 
@@ -170,7 +491,7 @@ pub fn set_pattern(vim: &mut VimState, ctx: &mut Ctx, pattern: String, forward: 
 }
 
 /// [`set_pattern`] with split borrows, for callers that already hold `buf`.
-pub fn set_pattern_inner(
+pub(crate) fn set_pattern_inner(
     vim: &mut VimState,
     buf: &dyn VimBuffer,
     host: &mut dyn crate::host::VimHost,
@@ -245,14 +566,7 @@ pub fn jump_to_match(
     count: usize,
 ) -> Option<SearchLanding> {
     let pattern = vim.search.pattern.clone()?;
-    // The full-buffer scan runs only when the text changed since the matches
-    // were computed; a run of `n`/`N` keystrokes walks the cached list, which
-    // keeps per-keypress cost O(1) instead of O(buffer) on large files.
-    if vim.search.matches_generation != Some(vim.edit_generation) {
-        let matches = all_matches(vim, buf, &pattern);
-        vim.search.matches_generation = Some(vim.edit_generation);
-        vim.search.last_matches = matches;
-    }
+    ensure_cached_matches(vim, buf, &pattern);
     let matches = &vim.search.last_matches;
     if matches.is_empty() {
         return None;
@@ -276,6 +590,14 @@ pub fn jump_to_match(
         }
     };
     let offset = vim.search.offset;
+    // The candidate loop below re-derives the offset landing for every match
+    // it tests, so the buffer's last line — fixed for the whole jump — is read
+    // once here rather than once per candidate.
+    let last_line = if offset.is_some_and(|o| o.line_shift != 0) {
+        buf.line_count() as i64 - 1
+    } else {
+        0
+    };
     // A huge count degenerates into a bounded number of sequential passes:
     // the acceptance walk is deterministic per pass, so the landing stays
     // defined (and the arithmetic bounded) however large the typed count is
@@ -320,7 +642,7 @@ pub fn jump_to_match(
             // match lands on the first whatever the direction)
             vim.search.last_found_match = Some(m.clone());
             let landing = offset
-                .and_then(|off| offset_target(vim, buf, &off))
+                .and_then(|off| offset_target_at(vim, buf, &off, last_line))
                 .unwrap_or(m.start);
             let advances = if forward {
                 landing > origin
@@ -367,6 +689,27 @@ pub fn report_wrap(host: &mut dyn crate::host::VimHost, forward: bool) {
 /// lands in COLUMN 1 of the shifted line (vim 9.1 probe, audit F6; the old
 /// code kept the match column and counted letter anchors as whole lines).
 pub fn offset_target(vim: &VimState, buf: &dyn VimBuffer, offset: &SearchOffset) -> Option<usize> {
+    // only the LINE form needs the buffer's line count; the character form
+    // never consults it, so it is not read for one
+    let last_line = if offset.line_shift != 0 {
+        buf.line_count() as i64 - 1
+    } else {
+        0
+    };
+    offset_target_at(vim, buf, offset, last_line)
+}
+
+/// [`offset_target`] with the buffer's LAST LINE supplied by the caller, for
+/// the search walk, which tests many candidates with one and the same offset.
+/// The line count cannot change during that walk (edits funnel through
+/// `VimState::edit_*`, never through a scanner), so a host whose `line_count`
+/// walks its line index pays it once per jump instead of once per candidate.
+fn offset_target_at(
+    vim: &VimState,
+    buf: &dyn VimBuffer,
+    offset: &SearchOffset,
+    last_line: i64,
+) -> Option<usize> {
     let m = vim.search.last_found_match.clone()?;
     let anchor = match offset.anchor {
         OffsetAnchor::Start => m.start,
@@ -380,7 +723,7 @@ pub fn offset_target(vim: &VimState, buf: &dyn VimBuffer, offset: &SearchOffset)
     };
     if offset.line_shift != 0 {
         let line = buf.offset_to_line(m.start) as i64 + offset.line_shift;
-        let line = line.clamp(0, buf.line_count() as i64 - 1) as usize;
+        let line = line.clamp(0, last_line) as usize;
         return Some(buf.line_start(line));
     }
     let moved = anchor as i64 + offset.char_shift;
@@ -469,7 +812,7 @@ pub fn search_word_under_cursor(
     // taken LITERALLY (no word boundaries; `!!!` searches as a whole)
     let mut o = offset;
     while o < line_end
-        && matches!(buf.char_at(o), Some(c) if c.is_whitespace() || c == '\u{200D}' || crate::buffer::char_display_width(c) == 0)
+        && matches!(buf.char_at(o), Some(c) if c.is_whitespace() || crate::buffer::is_cluster_continuation(c))
     {
         o += buf.char_at(o).map(|c| c.len_utf8()).unwrap_or(1);
     }
@@ -580,11 +923,7 @@ pub fn find_match_from(
     strict: bool,
 ) -> Option<Range<usize>> {
     let pattern = vim.search.pattern.clone()?;
-    if vim.search.matches_generation != Some(vim.edit_generation) {
-        let matches = all_matches(vim, buf, &pattern);
-        vim.search.matches_generation = Some(vim.edit_generation);
-        vim.search.last_matches = matches;
-    }
+    ensure_cached_matches(vim, buf, &pattern);
     let matches = &vim.search.last_matches;
     let containing = if strict {
         None

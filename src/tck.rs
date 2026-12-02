@@ -528,6 +528,10 @@ impl VimBufferMut for TckStrBuf {
     }
 }
 
+/// Probe text: the contract's cursor/register assertions (`gg`→0, `w`→6,
+/// `yiw`→"beta") are all hard-coded against it.
+pub const READONLY_PROBE_TEXT: &str = "alpha\nbeta\ngamma\n";
+
 /// Read-only contract: with `'modifiable'` off, editing commands must be
 /// refused with vim's E21.
 ///
@@ -545,10 +549,6 @@ impl VimBufferMut for TckStrBuf {
 /// Semantics taken from vim 9.1 evidence: under `:set nomodifiable`, `x` `dw`
 /// `dd` `i` `o` `O` `C` `S` `~` `p` `J` `r` `u` `>` `:s` `:d` `:j` `:m` `:pu`
 /// all report E21; `y` `yy` `m{a}` `q` `:q` do not.
-/// Probe text: the contract's cursor/register assertions (`gg`→0, `w`→6,
-/// `yiw`→"beta") are all hard-coded against it.
-pub const READONLY_PROBE_TEXT: &str = "alpha\nbeta\ngamma\n";
-
 ///
 /// Requires the buffer content to be exactly [`READONLY_PROBE_TEXT`] (the
 /// asserted cursor/register values are hard-coded in the probe; a read-only

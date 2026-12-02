@@ -5,7 +5,6 @@
 //! body; the methods are [`VimState`] members exactly as in the monolith
 //! and touch only the cursor fields plus the engine's edit funnels.
 
-use super::clamp_cursor;
 use crate::state::{Ctx, VimState};
 
 impl VimState {
@@ -116,9 +115,7 @@ impl VimState {
                                 // republish for float C-a
                                 self.bump(ctx);
                                 self.end_edit(ctx);
-                                self.cursor.offset =
-                                    clamp_cursor(ctx.buf, start + fstart + formatted.len() - 1);
-                                self.cursor.desired_col = None;
+                                self.land_cursor(ctx.buf, start + fstart + formatted.len() - 1);
                                 return true;
                             }
                         }

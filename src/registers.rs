@@ -47,15 +47,67 @@ pub const LAST_COMMAND: char = ':';
 /// constant arithmetic expression; the decimal result pastes charwise.
 pub const EXPRESSION: char = '=';
 
-/// Registers the `"{reg}` prefix accepts for READING but refuses as a
-/// yank/delete TARGET (audit C7 — `"%dd`/`".dd`/`":dd`/`"/dd` all error
-/// E354 in vim and leave the buffer untouched; the oracle also shows an
-/// intervening motion like `".j` ends the prefix so a LATER `dd` deletes
-/// normally, which the engine gets from `end_command` clearing the
-/// register after every command). `=` has no engine evaluator yet and is
-/// paste-only, so writes refuse too.
+/// The registers vim RESOLVES at paste time instead of reading a stored slot:
+/// `"%`/`"#` from the file names, `":`/`"/` from the command and search
+/// history, `".` from the last insert, `"=` from the prompt. None of them is a
+/// legal yank/delete TARGET (`"%dd`/`".dd`/`":dd`/`"/dd` all raise E354 and
+/// leave the buffer untouched; vim 9.1 also shows that an intervening motion
+/// like `".j` ENDS the prefix, so a LATER `dd` deletes normally — the engine
+/// gets that from `end_command` clearing the register after every command).
+///
+/// `=` is refused as a write TARGET because it is COMPUTED, not because the
+/// engine lacks an evaluator. The blackhole `"_`, the clipboard `"+`/`"*`, the
+/// small-delete `"-`, the alternate file `"#` and the unnamed `""` are
+/// deliberately NOT listed: vim writes through them (`"#yy` even aliases to
+/// `"0`), and their special behavior lives in the store funnels rather than in
+/// a rejection.
+const READ_ONLY_SPECIALS: &[char] = &[LAST_INSERT, LAST_COMMAND, EXPRESSION, '%', '/'];
+
+/// Whether `name` may be the TARGET of a yank/delete write.
 pub fn is_write_valid(name: char) -> bool {
-    !matches!(name, LAST_INSERT | '%' | LAST_COMMAND | '/' | '=')
+    !READ_ONLY_SPECIALS.contains(&name)
+}
+
+/// Whether a register name may be NAMED AT ALL, by a `"{reg}` prefix or an Ex
+/// `:put`/`:yank`/`:delete` argument. vim's single owner is the reading branch
+/// of `valid_yank_reg(regname, writing)` (register.c): alphanumerics (covering
+/// `a`-`z`, the uppercase append forms, and the numbered ring), the read-only
+/// specials, then the unnamed/blackhole/clipboard/small-delete set. Anything
+/// else is E354 "Invalid register name" — vim does NOT silently alias an
+/// unknown name to unnamed, so unusual characters (backtick, comma, paren, a
+/// non-ASCII letter) must never reach a paste path. Ex argument parsers use
+/// this to decide where a packed register token ends: a name outside the set
+/// is not a register at all, and vim reports it as E488 "Trailing characters".
+pub fn is_read_valid(name: char) -> bool {
+    name.is_ascii_alphanumeric()
+        || READ_ONLY_SPECIALS.contains(&name)
+        || matches!(
+            name,
+            UNNAMED | BLACKHOLE | SMALL_DELETE | CLIPBOARD | '*' | '#'
+        )
+}
+
+/// vim's message for reading a register that has nothing to paste. The
+/// bulk answer E353 names the register (`"0` shows as `0`, unnamed as `"`),
+/// but each file/history special has its OWN error in `get_spec_reg`
+/// (register.c) because "empty" there means the underlying state is absent,
+/// not the register. `=` is silent because `do_put` returns before reporting
+/// when there is no expression result; the blackhole never reaches this at all
+/// (it reads as an empty register — see [`Registers::get_for_paste`]).
+pub fn unset_read_message(name: char) -> Option<String> {
+    let message = match name {
+        '%' => "E32: No file name".to_owned(),
+        '#' => "E23: No alternate file".to_owned(),
+        LAST_COMMAND => "E30: No previous command line".to_owned(),
+        '/' => "E35: No previous regular expression".to_owned(),
+        LAST_INSERT => "E29: No inserted text yet".to_owned(),
+        EXPRESSION | BLACKHOLE => return None,
+        other => format!(
+            "E353: Nothing in register {}",
+            if other == UNNAMED { '"' } else { other }
+        ),
+    };
+    Some(message)
 }
 
 /// The paste volume ceiling shared by every repeat clamp. Counts arrive
@@ -63,6 +115,28 @@ pub fn is_write_valid(name: char) -> bool {
 /// volume instead of multiplying the register into an OOM (vim dies the
 /// same way; the engine refuses to).
 pub(crate) const MAX_PASTE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Whether a paste that finds nothing to insert leaves VISUAL mode alive.
+///
+/// `nv_put_opt` (normal.c) deletes the selected text BEFORE `do_put` looks at
+/// the register, so the delete always stands; what differs is the mode, because
+/// the two ways `do_put` can come up empty leave through different doors:
+///
+/// * a file/history special (`"%`/`"#`/`"/`/`".`/`":`/`"=`) fails inside
+///   `get_spec_reg`, which returns from `do_put` early and therefore skips the
+///   `end:` label where `VIsual_active = FALSE` lives — the selection SURVIVES
+///   (9.1 oracle: `V"#p` is still in Visual, with the line already deleted);
+/// * any other empty slot reaches the E353 `goto end`, which clears Visual.
+///
+/// The clipboard is the exception that proves the rule: `"+`/`"*` are not
+/// `get_spec_reg` cases (they are fetched before it), so an empty clipboard
+/// lands on E353 and ends Visual like an ordinary register.
+pub fn paste_failure_keeps_visual(name: char) -> bool {
+    matches!(
+        name,
+        '%' | '#' | '/' | LAST_INSERT | LAST_COMMAND | EXPRESSION
+    )
+}
 
 /// `text.repeat(count)` under [`MAX_PASTE_BYTES`].
 pub(crate) fn clamped_repeat(text: &str, count: usize) -> String {
@@ -112,6 +186,17 @@ impl Registers {
     /// the `clipboard=unnamed` behavior through the host).
     pub fn get_for_paste(&self, name: char, host: &dyn VimHost) -> Option<Register> {
         match name {
+            // The blackhole reads as an EMPTY register rather than an absent
+            // one — vim's `get_spec_reg` answers `""` for `_`, so `do_put`
+            // gets a zero-length charwise yank. That single rule explains all
+            // three observed shapes: `"_p` inserts nothing silently, `:put _`
+            // lands one empty line (`:put` forces the type to linewise, and an
+            // empty linewise register IS one empty line), and visual `v"_p`
+            // deletes the selection and replaces it with nothing.
+            BLACKHOLE => Some(Register {
+                text: String::new(),
+                kind: RegisterKind::Charwise,
+            }),
             // `"%` is the HOST filename, read live (audit D2)
             '%' => {
                 let name = host.buffer_name();
@@ -209,6 +294,25 @@ impl Registers {
         kind: RegisterKind,
         unnamed_new_piece: bool,
     ) {
+        // vim's line model: a LINEWISE register always ends with its line
+        // terminator, because vim stores yanked lines (`y_array`) and the
+        // terminator belongs to the line. The engine's buffer may lack a
+        // trailing newline (a `noeol` final line), so slicing that line out
+        // produced a TERMINATOR-LESS linewise register — vim's own `:reg`
+        // shows `def^J` where the engine showed `def`, and the missing byte
+        // was papered over at every read side (`put_data`, the `<C-r>` and
+        // visual-put paths). Normalizing on the WRITE side makes the shape a
+        // register invariant instead of a per-reader chore.
+        // An empty text is left alone: an empty linewise register is what
+        // `yy` on a newline-less empty line stores, and the put side renders
+        // it as one empty line (see `put_data`).
+        let text = if kind == RegisterKind::Linewise && !text.is_empty() && !text.ends_with('\n') {
+            let mut text = text;
+            text.push('\n');
+            text
+        } else {
+            text
+        };
         // the generation tick lives BEHIND the blackhole guard: `"_x` writes
         // nothing, so it must not invalidate the macro=register sync marks
         // (a bumped write_gen silently demoted the next `@a` from the

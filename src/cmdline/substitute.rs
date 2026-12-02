@@ -30,7 +30,7 @@ impl VimState {
     }
 
     /// [`Self::substitute_without_flags`] for callers outside this module
-    /// (the `&` command lives in state.rs).
+    /// (the `&` command lives in state/mod.rs).
     pub(crate) fn strip_substitute_flags_for_repeat(cmd: &str) -> String {
         Self::substitute_without_flags(cmd)
     }
@@ -54,7 +54,7 @@ impl VimState {
     /// replacement `b/c`, not the mangled prefix `b\`. Only pattern and
     /// replacement survive; anything after the third field is dropped along
     /// with the flags.
-    /// The wrapper needed by `g&` on the state.rs side (audit E10).
+    /// The wrapper needed by `g&` on the state/mod.rs side (audit E10).
     pub(crate) fn substitute_dropping_range_pub(cmd: &str) -> String {
         Self::substitute_dropping_range(cmd)
     }
@@ -302,6 +302,29 @@ impl VimState {
         out
     }
 
+    /// The regex `:s` runs with, memoized through the search cache.
+    ///
+    /// vim's `:s` flags override `'ignorecase'`/`'smartcase'` for one command:
+    /// `i` forces case-insensitive, `I` forces case-sensitive, and when BOTH
+    /// appear the LAST occurrence wins (`:s/a/b/iI` is sensitive — vim's
+    /// `get_flags` keeps overwriting one variable, audit A8). With neither
+    /// flag the option-driven mode stands (audit8 A-5: an unconditional
+    /// `true` used to make `:set noic` + `:s/a/X/` match anyway).
+    ///
+    /// Going through [`search::compiled_with`] rather than a fresh
+    /// [`search::compile`] builder is what makes `:s` hit the memo: the
+    /// pattern text plus this one flag is exactly the memo's key, and no
+    /// other per-call builder override exists on the substitute path.
+    fn substitute_regex(&self, pattern: &str, flags: &str) -> Result<regex::Regex, regex::Error> {
+        let case_insensitive = match (flags.rfind('i'), flags.rfind('I')) {
+            (Some(a), Some(b)) => a > b,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => self.options.case_insensitive_for(pattern),
+        };
+        search::compiled_with(self, pattern, case_insensitive)
+    }
+
     /// `:[%]s{sep}pattern{sep}replacement{sep}[flags]` — over the current
     /// line, or every line with `%`. `g` replaces all matches per line
     /// (default: first match per line). Replacement follows Rust regex
@@ -348,9 +371,7 @@ impl VimState {
                 }
                 None => {
                     // vim: E33 "No previous substitute regular expression"
-                    ctx.host
-                        .status_message("E33: No previous substitute regular expression");
-                    self.fail_replay(ctx);
+                    self.report_error(ctx, "E33: No previous substitute regular expression");
                     true
                 }
             };
@@ -363,18 +384,17 @@ impl VimState {
             // vim rejects the backslash delimiter up front: E10 "\ should be
             // followed by /, ? or &" (do_sub's check_regexp_delim; audit5
             // A-15 — the engine used to parse `\` as the separator)
-            ctx.host
-                .status_message("E10: \\ should be followed by /, ? or &");
-            self.fail_replay(ctx);
+            self.report_error(ctx, "E10: \\ should be followed by /, ? or &");
             return true;
         }
         if sep.is_whitespace() {
             // whitespace can't delimit: E146 "Regular expressions can't be
             // delimited by letters" (audit5 A-9 — the engine treated the
             // space as a separator and REALLY substituted)
-            ctx.host
-                .status_message("E146: Regular expressions can't be delimited by letters");
-            self.fail_replay(ctx);
+            self.report_error(
+                ctx,
+                "E146: Regular expressions can't be delimited by letters",
+            );
             return true;
         }
         if sep.is_alphanumeric() {
@@ -448,14 +468,11 @@ impl VimState {
             // i32::MAX is E1510, count 0 is E939 (audit5 A-5/A-12)
             let n: i64 = digits.parse().unwrap_or(i64::MAX);
             if n == 0 {
-                ctx.host.status_message("E939: Positive count required");
-                self.fail_replay(ctx);
+                self.report_error(ctx, "E939: Positive count required");
                 return true;
             }
             if n >= i32::MAX as i64 {
-                ctx.host
-                    .status_message(&format!("E1510: Value too large: {n}"));
-                self.fail_replay(ctx);
+                self.report_error(ctx, &format!("E1510: Value too large: {n}"));
                 return true;
             }
             Some(n as usize)
@@ -480,9 +497,7 @@ impl VimState {
                 None => {
                     // same message channel as the `n` miss: a bare bell hid
                     // WHY nothing happened
-                    ctx.host
-                        .status_message("E35: No previous regular expression");
-                    self.fail_replay(ctx);
+                    self.report_error(ctx, "E35: No previous regular expression");
                     return true;
                 }
             }
@@ -501,9 +516,7 @@ impl VimState {
             let (first_line, last_line) = range;
             if first_line == last_line {
                 if !flags.contains('e') {
-                    ctx.host
-                        .status_message(&format!("E486: Pattern not found: {pattern}"));
-                    self.fail_replay(ctx);
+                    self.report_error(ctx, &format!("E486: Pattern not found: {pattern}"));
                 }
                 return true;
             }
@@ -537,24 +550,7 @@ impl VimState {
         // `c` flag stays a documented divergence (no host UI for it).
         if flags.contains('n') {
             let (first_line, last_line) = range;
-            let mut builder = search::compile(self, &pattern);
-            // i/I: LAST occurrence wins (`iI` = sensitive, audit A8); with
-            // NEITHER flag the compile()'s option-driven case setting stands
-            // (`:set noic` + `:s/a/X/n` must be case-sensitive — the old
-            // unconditional `true` forced insensitive, audit8 A-5)
-            match (flags.rfind('i'), flags.rfind('I')) {
-                (Some(a), Some(b)) => {
-                    builder.case_insensitive(a > b);
-                }
-                (Some(_), None) => {
-                    builder.case_insensitive(true);
-                }
-                (None, Some(_)) => {
-                    builder.case_insensitive(false);
-                }
-                (None, None) => {}
-            };
-            let Ok(re) = builder.build() else {
+            let Ok(re) = self.substitute_regex(&pattern, flags) else {
                 ctx.host.bell();
                 return true;
             };
@@ -583,9 +579,7 @@ impl VimState {
                 // the `e` flag is vim's "no error message for a failed
                 // substitute" — a silent return, not a miss report
                 if !flags.contains('e') {
-                    ctx.host
-                        .status_message(&format!("E486: Pattern not found: {pattern}"));
-                    self.fail_replay(ctx);
+                    self.report_error(ctx, &format!("E486: Pattern not found: {pattern}"));
                 }
                 return true;
             }
@@ -599,24 +593,7 @@ impl VimState {
             ctx.host.status_message(&msg);
             return true;
         }
-        let mut builder = search::compile(self, &pattern);
-        // `i` forces case-insensitive for this substitution, `I` forces
-        // case-sensitive (overriding ignorecase/smartcase, like vim); with
-        // NEITHER flag the option-driven setting from compile() stands
-        // (audit8 A-5 — the old unconditional `true` broke `:set noic`)
-        match (flags.rfind('i'), flags.rfind('I')) {
-            (Some(a), Some(b)) => {
-                builder.case_insensitive(a > b);
-            }
-            (Some(_), None) => {
-                builder.case_insensitive(true);
-            }
-            (None, Some(_)) => {
-                builder.case_insensitive(false);
-            }
-            (None, None) => {}
-        };
-        let Ok(re) = builder.build() else {
+        let Ok(re) = self.substitute_regex(&pattern, flags) else {
             // the pattern never compiled — "not found" would lie (vim's
             // legacy regex accepts `[` unclosed and reports E486 instead;
             // the RE2 dialect here reports the compile error itself)
@@ -691,9 +668,7 @@ impl VimState {
         if total == 0 {
             // `e` (no error message) takes the miss report out too
             if !flags.contains('e') {
-                ctx.host
-                    .status_message(&format!("E486: Pattern not found: {pattern}"));
-                self.fail_replay(ctx);
+                self.report_error(ctx, &format!("E486: Pattern not found: {pattern}"));
             }
             return true;
         }
@@ -721,7 +696,7 @@ impl VimState {
                 .iter()
                 .map(|s| s.matches('\n').count())
                 .sum();
-            let line = (line_no + splits).min(ctx.buf.line_count() - 1);
+            let line = (line_no + splits).min(ctx.buf.last_line());
             self.cursor.offset =
                 crate::buffer::clamp_to_line_end(ctx.buf, ctx.buf.first_non_blank(line));
             self.cursor.desired_col = None;

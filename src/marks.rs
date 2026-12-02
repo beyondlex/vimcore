@@ -5,6 +5,13 @@ use crate::mode::VisualKind;
 use std::collections::HashMap;
 use std::ops::Range;
 
+/// How far back `u` can restore destroyed marks (see
+/// [`Marks::deleted_marks_log`]). Mirrors vim's `'undolevels'` default of 1000
+/// (the engine does not model the option itself): a mark batch is only ever
+/// needed by an undo walk, so the log only has to be as deep as the undo
+/// history — and no deeper.
+const MAX_DELETED_MARK_BATCHES: usize = 1000;
+
 /// Local (buffer) marks.
 #[derive(Clone, Debug, Default)]
 pub struct Marks {
@@ -44,6 +51,7 @@ pub struct Marks {
     /// batch carries `(name, pre-edit offset)`; the newest batch is the one
     /// the next `u` restores. Entries ride the ordinary funnel shifts, so a
     /// second edit inside the same group keeps them addressable.
+    /// Bounded at the tail: see [`Marks::log_deleted_marks`].
     pub(crate) deleted_marks_log: Vec<Vec<(char, usize)>>,
 }
 
@@ -215,9 +223,21 @@ impl Marks {
     /// Record marks destroyed by the edit now running (called BEFORE the
     /// buffer change, with the pre-edit offsets — audit E4). The batch joins
     /// the current undo group; the next `u` restores them.
+    ///
+    /// The log has no undo-group identity of its own — it is drained newest
+    /// first by [`Self::take_restorable_marks`], i.e. it only ever has to
+    /// reach as far back as a run of consecutive `u` presses. Keeping every
+    /// batch forever made a long marked-edit session grow the state
+    /// unboundedly (one `Vec` per destroying edit), so the OLDEST batches are
+    /// dropped past a generous depth: an undo walk that far back restores the
+    /// marks it can still reach and silently skips the ones that fell out.
     pub(crate) fn log_deleted_marks(&mut self, destroyed: Vec<(char, usize)>) {
-        if !destroyed.is_empty() {
-            self.deleted_marks_log.push(destroyed);
+        if destroyed.is_empty() {
+            return;
+        }
+        self.deleted_marks_log.push(destroyed);
+        if self.deleted_marks_log.len() > MAX_DELETED_MARK_BATCHES {
+            self.deleted_marks_log.remove(0);
         }
     }
 
