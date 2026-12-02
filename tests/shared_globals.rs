@@ -1,4 +1,4 @@
-//! SharedGlobals (方案 B of the multi-panel split): registers and macros are
+//! SharedGlobals (option B of the multi-panel split): registers and macros are
 //! session-global across engine instances; everything else stays per
 //! instance.
 

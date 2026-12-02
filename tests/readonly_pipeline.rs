@@ -1,4 +1,5 @@
-//! Behaviour tests for the read-only pipeline (PLAN_READONLY P1 / P2).
+//! Behaviour tests for the read-only pipeline (`VimHostRo`/`CtxRo`/`RoBuffer`;
+//! design history in NOTES.md, "Read-only pipeline").
 //!
 //! Covers three things:
 //!
@@ -210,9 +211,17 @@ fn ro_pipeline_keeps_motions_search_marks_and_yank() {
     assert_eq!(buf.offset_to_line(vim.cursor_offset()), 2);
     // search
     feed_ro(&mut vim, &buf, &mut host, &["g", "g"]);
-    feed_ro(&mut vim, &buf, &mut host, &["/", "b", "e", "t", "a", "<CR>"]);
+    feed_ro(
+        &mut vim,
+        &buf,
+        &mut host,
+        &["/", "b", "e", "t", "a", "<CR>"],
+    );
     assert_eq!(buf.offset_to_line(vim.cursor_offset()), 1);
-    assert!(!host.highlights.is_empty(), "search highlights must still be published to the host");
+    assert!(
+        !host.highlights.is_empty(),
+        "search highlights must still be published to the host"
+    );
     // marks (vim: `m{a}` is legal under nomodifiable)
     feed_ro(&mut vim, &buf, &mut host, &["m", "a"]);
     feed_ro(&mut vim, &buf, &mut host, &["g", "g"]);
@@ -222,13 +231,24 @@ fn ro_pipeline_keeps_motions_search_marks_and_yank() {
     feed_ro(&mut vim, &buf, &mut host, &["\"", "+", "y", "y"]);
     assert_eq!(host.clipboard.as_deref(), Some("beta\n"));
     assert_eq!(
-        vim.registers.lock().unwrap().get('+').cloned().map(|r| r.text.clone()).unwrap_or_default(),
+        vim.registers
+            .lock()
+            .unwrap()
+            .get('+')
+            .cloned()
+            .map(|r| r.text.clone())
+            .unwrap_or_default(),
         "beta\n"
     );
     // scrolling
     feed_ro(&mut vim, &buf, &mut host, &["z", "z"]);
     host.statuses.clear();
-    feed_ro(&mut vim, &buf, &mut host, &["/", "g", "a", "m", "m", "a", "<CR>"]);
+    feed_ro(
+        &mut vim,
+        &buf,
+        &mut host,
+        &["/", "g", "a", "m", "m", "a", "<CR>"],
+    );
     assert!(
         !host.statuses.iter().any(|s| s.contains("E21")),
         "viewing keys must not report E21: {:?}",
@@ -258,7 +278,11 @@ fn ro_pipeline_refuses_edits_with_e21_and_leaves_the_text_alone() {
     ] {
         let mut host = RoHost::new();
         feed_ro(&mut vim, &buf, &mut host, &keys);
-        assert_eq!(buf.slice(0..buf.len()), before, "{keys:?} changed the buffer");
+        assert_eq!(
+            buf.slice(0..buf.len()),
+            before,
+            "{keys:?} changed the buffer"
+        );
         assert!(
             host.statuses.iter().any(|s| s.contains("E21")),
             "{keys:?} did not report E21: {:?}",
@@ -279,11 +303,27 @@ fn set_modifiable_is_a_real_option_spelling() {
     let mut vim = VimState::new();
     assert!(vim.is_modifiable());
 
-    feed_rw(&mut vim, &mut buf, &mut host, &[":", "s", "e", "t", " ", "n", "o", "m", "a", "<CR>"]);
-    assert!(!vim.is_modifiable(), ":set noma did not turn 'modifiable' off");
+    feed_rw(
+        &mut vim,
+        &mut buf,
+        &mut host,
+        &[":", "s", "e", "t", " ", "n", "o", "m", "a", "<CR>"],
+    );
+    assert!(
+        !vim.is_modifiable(),
+        ":set noma did not turn 'modifiable' off"
+    );
     host.statuses.clear();
-    feed_rw(&mut vim, &mut buf, &mut host, &[":", "s", "e", "t", " ", "m", "a", "?", "<CR>"]);
-    assert_eq!(host.statuses.last().map(|s| s.as_str()), Some("nomodifiable"));
+    feed_rw(
+        &mut vim,
+        &mut buf,
+        &mut host,
+        &[":", "s", "e", "t", " ", "m", "a", "?", "<CR>"],
+    );
+    assert_eq!(
+        host.statuses.last().map(|s| s.as_str()),
+        Some("nomodifiable")
+    );
 
     host.statuses.clear();
     feed_rw(&mut vim, &mut buf, &mut host, &["x"]);
@@ -295,7 +335,12 @@ fn set_modifiable_is_a_real_option_spelling() {
     assert_eq!(buf.slice(0..buf.len()), "alpha\n");
 
     // back on: editing resumes
-    feed_rw(&mut vim, &mut buf, &mut host, &[":", "s", "e", "t", " ", "m", "a", "<CR>"]);
+    feed_rw(
+        &mut vim,
+        &mut buf,
+        &mut host,
+        &[":", "s", "e", "t", " ", "m", "a", "<CR>"],
+    );
     assert!(vim.is_modifiable());
     feed_rw(&mut vim, &mut buf, &mut host, &["x"]);
     assert_eq!(buf.slice(0..buf.len()), "lpha\n");
@@ -346,7 +391,11 @@ fn rw_and_ro_pipelines_agree_on_every_view_sequence() {
         let mut ro = VimState::new();
         feed_ro(&mut ro, &ro_buf, &mut ro_host, seq);
 
-        assert_eq!(rw.cursor_offset(), ro.cursor_offset(), "{seq:?} cursor differs");
+        assert_eq!(
+            rw.cursor_offset(),
+            ro.cursor_offset(),
+            "{seq:?} cursor differs"
+        );
         assert_eq!(
             format!("{:?}", rw.mode()),
             format!("{:?}", ro.mode()),
@@ -357,8 +406,14 @@ fn rw_and_ro_pipelines_agree_on_every_view_sequence() {
             format!("{:?}", ro.registers),
             "{seq:?} registers differ"
         );
-        assert_eq!(rw_host.highlights, ro_host.highlights, "{seq:?} highlights differ");
-        assert_eq!(rw_host.current, ro_host.current, "{seq:?} current highlight differs");
+        assert_eq!(
+            rw_host.highlights, ro_host.highlights,
+            "{seq:?} highlights differ"
+        );
+        assert_eq!(
+            rw_host.current, ro_host.current,
+            "{seq:?} current highlight differs"
+        );
     }
 }
 
@@ -396,7 +451,11 @@ fn motion_hook_is_consulted_for_operator_pending_and_visual() {
     // point steps over the folded line to line 2, so the span reaches the end of
     // line 2 (`dj` -> "d\n").
     feed_rw(&mut vim, &mut buf, &mut host, &["d", "j"]);
-    assert_eq!(buf.slice(0..buf.len()), "d\n", "the span of dj did not use the interception point");
+    assert_eq!(
+        buf.slice(0..buf.len()),
+        "d\n",
+        "the span of dj did not use the interception point"
+    );
 
     // visual extension: the selection of vj also goes through the host's line projection
     let buf2 = BufferView::from_text("a\nb\nc\nd\n");
@@ -404,7 +463,10 @@ fn motion_hook_is_consulted_for_operator_pending_and_visual() {
     host2.hook = Some(HiddenLineHook { hidden: vec![1] });
     let mut vim2 = VimState::new();
     feed_ro(&mut vim2, &buf2, &mut host2, &["v", "j"]);
-    assert!(matches!(vim2.mode(), Mode::Visual { .. }), "should be in visual mode after v");
+    assert!(
+        matches!(vim2.mode(), Mode::Visual { .. }),
+        "should be in visual mode after v"
+    );
     assert_eq!(
         buf2.offset_to_line(vim2.cursor_offset()),
         2,
@@ -429,7 +491,11 @@ fn hook_declines_unknown_motions() {
     host.hook = Some(HiddenLineHook { hidden: vec![] });
     let mut vim = VimState::new();
     feed_ro(&mut vim, &buf, &mut host, &["w"]);
-    assert_eq!(vim.cursor_offset(), 6, "a motion that is not intercepted must use the built-in implementation");
+    assert_eq!(
+        vim.cursor_offset(),
+        6,
+        "a motion that is not intercepted must use the built-in implementation"
+    );
 }
 
 // ---- 4. fuzz: in read-only mode a write primitive must never be reached ----
@@ -610,7 +676,11 @@ fn fuzz_readonly_never_reaches_a_write_primitive() {
                 ro.handle_key_ro(&mut ctx, esc);
             }
         }
-        assert_eq!(rw_buf.slice(0..rw_buf.len()), text, "seed {seed}: the buffer was changed");
+        assert_eq!(
+            rw_buf.slice(0..rw_buf.len()),
+            text,
+            "seed {seed}: the buffer was changed"
+        );
         assert_eq!(ro_buf.slice(0..ro_buf.len()), text);
     }
 }
@@ -630,15 +700,24 @@ fn insert_corners_refuse_at_entry_without_entering_insert() {
     let text = "alpha beta\ngamma delta\n";
     let cases: &[(&[&str], Mode)] = &[
         (&["g", "I"], Mode::Normal),
-        (&["v", "I"], Mode::Visual {
-            kind: vimcore::mode::VisualKind::Char,
-        }),
-        (&["V", "A"], Mode::Visual {
-            kind: vimcore::mode::VisualKind::Line,
-        }),
-        (&["<C-v>", "j", "l", "I"], Mode::Visual {
-            kind: vimcore::mode::VisualKind::Block,
-        }),
+        (
+            &["v", "I"],
+            Mode::Visual {
+                kind: vimcore::mode::VisualKind::Char,
+            },
+        ),
+        (
+            &["V", "A"],
+            Mode::Visual {
+                kind: vimcore::mode::VisualKind::Line,
+            },
+        ),
+        (
+            &["<C-v>", "j", "l", "I"],
+            Mode::Visual {
+                kind: vimcore::mode::VisualKind::Block,
+            },
+        ),
     ];
     for (keys, want_mode) in cases {
         let buf = BufferView::from_text(text);
@@ -654,13 +733,20 @@ fn insert_corners_refuse_at_entry_without_entering_insert() {
                 vim.handle_key_ro(&mut ctx, Key::parse(k));
             }
         }
-        assert_eq!(vim.mode, *want_mode, "{keys:?}: the mode was dragged into insert");
+        assert_eq!(
+            vim.mode, *want_mode,
+            "{keys:?}: the mode was dragged into insert"
+        );
         assert!(
             host.statuses.iter().any(|s| s.contains("E21")),
             "{keys:?}: did not receive E21 ({:?})",
             host.statuses
         );
-        assert_eq!(buf.slice(0..buf.len()), text, "{keys:?}: the buffer was changed");
+        assert_eq!(
+            buf.slice(0..buf.len()),
+            text,
+            "{keys:?}: the buffer was changed"
+        );
     }
 }
 
@@ -693,7 +779,11 @@ fn refresh_highlights_ro_republishes_for_the_new_buffer() {
         vec![0..4],
         "the rescan must publish coordinates of the new buffer, not reuse the old offsets"
     );
-    assert_eq!(a.slice(0..a.len()), "alpha\nbeta\ngamma\n", "refresh must not write the buffer");
+    assert_eq!(
+        a.slice(0..a.len()),
+        "alpha\nbeta\ngamma\n",
+        "refresh must not write the buffer"
+    );
 
     // no pattern (a fresh engine instance): no-op, does not clear host state
     let mut fresh = RoHost::new();

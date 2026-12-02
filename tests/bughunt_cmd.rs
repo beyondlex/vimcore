@@ -27,7 +27,7 @@ fn ex(f: &mut Fixture, line: &str) {
 /// — the register content ("h") went into the line, the `a` was consumed.
 /// engine: the `<C-o>` drops the pending state and the following `a` is typed
 /// as a plain character → the command line reads `a`.
-/// Root cause: `src/cmdline.rs:761-779` (the pending-`<C-r>` arm has no
+/// Root cause: the pending-`<C-r>` arm of `CmdlineState::handle_key` in
 /// Ctrl_R/Ctrl_O literal handling; `src/insert_mode.rs:22-32` does have it).
 #[test]
 fn cmdline_ctrl_r_ctrl_o_inserts_the_regname_literally() {
@@ -52,7 +52,7 @@ fn cmdline_ctrl_r_ctrl_o_inserts_the_regname_literally() {
 /// empty prefix matched, `set ts=4` was recalled and executed.
 /// engine: prefix = the whole buffer "z" → no match → bell, and `:z` runs →
 /// `E492: Not an editor command: z`.
-/// Root cause: `src/cmdline.rs:1097-1101` uses `self.cmdline.buffer.clone()`.
+/// Root cause: `cmdline_history_step` used `self.cmdline.buffer.clone()`
 #[test]
 fn history_prefix_must_be_the_text_before_the_cursor() {
     let mut f = Fixture::new("x\n");
@@ -85,8 +85,8 @@ fn history_prefix_must_be_the_text_before_the_cursor() {
 /// `E492: Not an editor command: bb` — the line stayed "bb".
 /// engine: the stash prefix ("" from the pre-browse line) survives the edit, so
 /// the second `<Up>` keeps walking and lands on "aaa".
-/// Root cause: `src/cmdline.rs:896` only clears `history_pos` for typed
-/// characters (not `<BS>`/`<Del>`) and `src/cmdline.rs:1099` prefers the stale
+/// Root cause: the history handler cleared `history_pos` only for typed
+/// characters (not `<BS>`/`<Del>`) and `cmdline_history_step` preferred the stale
 /// `stash` as the prefix.
 #[test]
 fn history_up_after_editing_walks_with_a_stale_prefix() {
@@ -96,8 +96,7 @@ fn history_up_after_editing_walks_with_a_stale_prefix() {
     f.feed([":", "<Up>", "<BS>", "<Up>", "<CR>"]);
     let last = f.host.statuses.last().cloned().unwrap_or_default();
     assert_eq!(
-        last,
-        "E492: Not an editor command: bb",
+        last, "E492: Not an editor command: bb",
         "after `<Up><BS>` the next `<Up>` must search with the edited line (oracle \
          executed `bb`); engine statuses = {:?}",
         f.host.statuses

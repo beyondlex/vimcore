@@ -7,115 +7,39 @@
 //! settle path is mode-specific (insert-mode printables come back declined
 //! for the host to place), and the settle bypass rides the existing
 //! `no_remap_left` mechanism.
+//!
+//! The editable half runs on the shared TCK-conforming harness
+//! ([`common::Fixture`]) instead of a hand-rolled buffer host; [`F`] bridges
+//! to it by `Deref`, so `f.vim` / `f.buf` / `f.host` keep their old shape.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+mod common;
 
-use vimcore::buffer::{VimBuffer, VimBufferMut};
-use vimcore::host::{VimHost, VimHostRo};
+use std::ops::{Deref, DerefMut};
+
+use common::{BufferView, Fixture};
+use vimcore::buffer::VimBuffer;
+use vimcore::host::VimHostRo;
 use vimcore::key::Key;
 use vimcore::mode::Mode;
 use vimcore::state::{Ctx, CtxRo, KeyResult, VimState};
 
-struct B(String);
-impl VimBuffer for B {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-    fn line_count(&self) -> usize {
-        self.0.lines().count()
-    }
-    fn char_at(&self, o: usize) -> Option<char> {
-        self.0[o..].chars().next()
-    }
-    fn prev_char_offset(&self, o: usize) -> Option<usize> {
-        Some(o.saturating_sub(1)).filter(|_| o > 0)
-    }
-    fn line_range(&self, l: usize) -> std::ops::Range<usize> {
-        let start: usize = self.0.lines().take(l).map(|s| s.len() + 1).sum();
-        let len = self.0.lines().nth(l).map(|s| s.len()).unwrap_or(0);
-        start..start + len + 1
-    }
-    fn offset_to_line(&self, o: usize) -> usize {
-        self.0[..o].matches('\n').count()
-    }
-    fn slice(&self, r: std::ops::Range<usize>) -> String {
-        self.0[r].to_string()
-    }
-}
-impl VimBufferMut for B {
-    fn insert_text(&mut self, o: usize, t: &str) -> bool {
-        self.0.insert_str(o, t);
-        true
-    }
-    fn delete_range(&mut self, r: std::ops::Range<usize>) -> bool {
-        let _ = self.0.drain(r);
-        true
-    }
-}
-
-#[derive(Default)]
-struct H {
-    actions: Rc<RefCell<Vec<String>>>,
-    bells: Rc<RefCell<usize>>,
-}
-impl VimHost for H {
-    fn viewport(&self) -> (usize, usize) {
-        (0, 30)
-    }
-    fn scroll_to_line(&mut self, _: usize) {}
-    fn clipboard_write(&mut self, _: &str) {}
-    fn clipboard_read(&self) -> Option<String> {
-        None
-    }
-    fn set_search_highlights(
-        &mut self,
-        _: &[std::ops::Range<usize>],
-        _: Option<std::ops::Range<usize>>,
-    ) {
-    }
-    fn bell(&mut self) {
-        *self.bells.borrow_mut() += 1;
-    }
-    fn begin_undo_group(&mut self, _: u64, _: usize) {}
-    fn undo(&mut self) -> Option<usize> {
-        None
-    }
-    fn redo(&mut self) -> Option<usize> {
-        None
-    }
-    fn dispatch_host_action_hinted(&mut self, id: &str, _strict: bool) {
-        self.actions.borrow_mut().push(id.to_string());
-    }
-}
-
-/// A read-only host: pins the `:action` bridge on the RO half (the mapping
-/// chord must complete the same way on a viewer).
-#[derive(Default)]
-struct RoH {
-    actions: Rc<RefCell<Vec<String>>>,
-}
-impl VimHostRo for RoH {
-    fn viewport(&self) -> (usize, usize) {
-        (0, 30)
-    }
-    fn scroll_to_line(&mut self, _: usize) {}
-    fn clipboard_write(&mut self, _: &str) {}
-    fn set_search_highlights(
-        &mut self,
-        _: &[std::ops::Range<usize>],
-        _: Option<std::ops::Range<usize>>,
-    ) {
-    }
-    fn dispatch_host_action_hinted(&mut self, id: &str, _strict: bool) {
-        self.actions.borrow_mut().push(id.to_string());
-    }
-}
-
+/// Session under test: the shared [`Fixture`] plus the settle/place helpers
+/// the timeout contract exposes to a host.
 struct F {
-    vim: VimState,
-    buf: B,
-    host: H,
+    fx: Fixture,
+}
+
+impl Deref for F {
+    type Target = Fixture;
+    fn deref(&self) -> &Fixture {
+        &self.fx
+    }
+}
+
+impl DerefMut for F {
+    fn deref_mut(&mut self) -> &mut Fixture {
+        &mut self.fx
+    }
 }
 
 impl F {
@@ -123,36 +47,29 @@ impl F {
         Self::with_text(config, "hello\nworld\n")
     }
     fn with_text(config: &str, text: &str) -> Self {
-        let mut vim = VimState::new();
+        let mut fx = Fixture::new(text);
         if !config.is_empty() {
-            vim.apply_config(&vimcore::config::parse(config));
+            fx.vim.apply_config(&vimcore::config::parse(config));
         }
-        F {
-            vim,
-            buf: B(text.to_string()),
-            host: H::default(),
-        }
+        // the old local host reported a 31-line viewport
+        fx.host.viewport = (0, 30);
+        F { fx }
     }
     /// Feed parsed keys one per `handle_key` call (one keystroke = one event).
     fn feed(&mut self, keys: &[&str]) -> KeyResult {
         let mut last = KeyResult::Consumed;
         for k in keys {
-            let key = Key::parse(k);
-            let mut ctx = Ctx {
-                buf: &mut self.buf,
-                host: &mut self.host,
-            };
-            last = self.vim.handle_key(&mut ctx, key);
+            last = self.fx.feed_raw(Key::parse(k));
         }
         last
     }
     /// Run the timeout settle (the host's timer contract, after a hold).
     fn timeout(&mut self) -> KeyResult {
         let mut ctx = Ctx {
-            buf: &mut self.buf,
-            host: &mut self.host,
+            buf: &mut self.fx.buf,
+            host: &mut self.fx.host,
         };
-        self.vim.pending_timeout(&mut ctx)
+        self.fx.vim.pending_timeout(&mut ctx)
     }
     /// Feed one key, then run the timeout settle.
     fn feed_then_timeout(&mut self, k: &str) -> KeyResult {
@@ -162,10 +79,10 @@ impl F {
     /// The host half of a declined printable: place the text at the cursor.
     fn place_text(&mut self, t: &str) {
         let mut ctx = Ctx {
-            buf: &mut self.buf,
-            host: &mut self.host,
+            buf: &mut self.fx.buf,
+            host: &mut self.fx.host,
         };
-        self.vim.insert_text_at_cursor(&mut ctx, t);
+        self.fx.vim.insert_text_at_cursor(&mut ctx, t);
     }
 }
 
@@ -183,8 +100,8 @@ fn mapping_completes_when_the_second_key_arrives_in_time() {
     // the mapping fires and `x` deletes the first char.
     f.feed(&["d"]);
     assert!(!f.vim.has_pending_prefix());
-    assert_eq!(f.buf.0, "ello\nworld\n");
-    assert!(f.host.actions.borrow().is_empty(), "no :action involved");
+    assert_eq!(f.text(), "ello\nworld\n");
+    assert!(f.host.actions.is_empty(), "no :action involved");
 }
 
 #[test]
@@ -199,7 +116,7 @@ fn timeout_settles_the_leader_as_typed() {
         f.vim.cursor.offset, 1,
         "the settled leader ran its builtin move-right"
     );
-    assert_eq!(f.buf.0, "hello\nworld\n", "the mapping did not fire");
+    assert_eq!(f.text(), "hello\nworld\n", "the mapping did not fire");
 }
 
 #[test]
@@ -213,9 +130,9 @@ fn timeout_then_continuation_cannot_reach_the_mapping() {
     // to the builtin path, which has no `gs` → bell, and the mapping's
     // action never fires.
     f.feed(&["s"]);
-    assert_eq!(*f.host.bells.borrow(), 1, "gs is no builtin: bell");
+    assert_eq!(f.host.bells, 1, "gs is no builtin: bell");
     assert!(
-        f.host.actions.borrow().is_empty(),
+        f.host.actions.is_empty(),
         "a timed-out mapping prefix must not complete on the next key"
     );
 }
@@ -236,7 +153,7 @@ fn insert_mode_timeout_declines_the_held_printable_to_the_host() {
     assert!(matches!(f.vim.mode, Mode::Insert));
     f.feed(&["j"]);
     assert!(f.vim.has_pending_prefix(), "j of jk is held");
-    assert_eq!(f.buf.0, "hello\nworld\n", "nothing inserted while held");
+    assert_eq!(f.text(), "hello\nworld\n", "nothing inserted while held");
 
     let r = f.timeout();
     // Same contract as handle_key: Unknown = the engine declined the
@@ -245,7 +162,7 @@ fn insert_mode_timeout_declines_the_held_printable_to_the_host() {
     let parked = f.vim.take_pending_unknown_chars();
     assert_eq!(parked, vec!['j']);
     f.place_text("j");
-    assert_eq!(f.buf.0, "jhello\nworld\n");
+    assert_eq!(f.text(), "jhello\nworld\n");
     assert!(matches!(f.vim.mode, Mode::Insert), "still inserting");
 }
 
@@ -259,7 +176,7 @@ fn insert_mode_jk_still_completes_in_time() {
         matches!(f.vim.mode, Mode::Normal),
         "jk fired: insert exited"
     );
-    assert_eq!(f.buf.0, "hello\nworld\n");
+    assert_eq!(f.text(), "hello\nworld\n");
 }
 
 #[test]
@@ -287,11 +204,8 @@ fn held_digit_settles_into_the_count() {
     f.feed(&["3"]);
     assert!(f.vim.has_pending_prefix());
     f.feed_then_timeout("j");
-    assert!(
-        f.host.actions.borrow().is_empty(),
-        "3x never completed: no action"
-    );
-    let third_line_start = f.buf.0.lines().take(3).map(|s| s.len() + 1).sum::<usize>();
+    assert!(f.host.actions.is_empty(), "3x never completed: no action");
+    let third_line_start = f.buf.line_start(3);
     assert_eq!(
         f.vim.cursor.offset, third_line_start,
         "3j moved three lines down"
@@ -313,7 +227,7 @@ fn modified_key_while_pending_replays_the_leader_then_is_declined() {
         f.vim.cursor.offset, 1,
         "the held leader replayed its move-right"
     );
-    assert!(f.host.actions.borrow().is_empty());
+    assert!(f.host.actions.is_empty());
 }
 
 #[test]
@@ -342,20 +256,46 @@ fn drop_discards_the_held_keys_without_replay() {
     f.vim.drop_pending_prefix();
     assert!(!f.vim.has_pending_prefix());
     assert_eq!(f.vim.cursor.offset, 0, "nothing replayed");
-    assert_eq!(f.buf.0, "hello\nworld\n");
+    assert_eq!(f.text(), "hello\nworld\n");
     // the next key is processed normally (the budgets are clean)
     f.feed(&["x"]);
-    assert_eq!(f.buf.0, "ello\nworld\n");
+    assert_eq!(f.text(), "ello\nworld\n");
+}
+
+/// A read-only host: pins the `:action` bridge on the RO half (the mapping
+/// chord must complete the same way on a viewer).
+#[derive(Default)]
+struct RoProbe {
+    actions: Vec<String>,
+}
+
+impl VimHostRo for RoProbe {
+    fn viewport(&self) -> (usize, usize) {
+        (0, 30)
+    }
+    fn scroll_to_line(&mut self, _: usize) {}
+    fn clipboard_write(&mut self, _: &str) {}
+    fn set_search_highlights(
+        &mut self,
+        _: &[std::ops::Range<usize>],
+        _: Option<std::ops::Range<usize>>,
+    ) {
+    }
+    fn dispatch_host_action_hinted(&mut self, id: &str, _strict: bool) {
+        self.actions.push(id.to_string());
+    }
 }
 
 #[test]
 fn ro_pipeline_completes_an_action_mapping() {
     // The RO host's action bridge: a vimrc-style `:action` mapping completes
-    // on a read-only pane through handle_key_ro + the forwarded hook.
+    // on a read-only pane through handle_key_ro + the forwarded hook. The
+    // buffer/host are the shared harness views, so the RO pipeline runs against
+    // the same TCK-conforming shapes as the editable half.
     let mut vim = VimState::new();
     vim.apply_config(&vimcore::config::parse("map <Leader>h :action TestB<CR>"));
-    let buf = B("hello\nworld\n".to_string());
-    let mut host = RoH::default();
+    let buf = BufferView::from_text("hello\nworld\n");
+    let mut host = RoProbe::default();
     {
         let ro: &dyn VimBuffer = &buf;
         let mut ctx = CtxRo {
@@ -371,7 +311,7 @@ fn ro_pipeline_completes_an_action_mapping() {
         vim.handle_key_ro(&mut ctx, Key::parse("h"));
     }
     assert_eq!(
-        *host.actions.borrow(),
+        host.actions,
         vec!["TestB".to_string()],
         "the RO host received the action"
     );

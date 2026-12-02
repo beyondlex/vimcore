@@ -1,0 +1,22 @@
+name: test
+
+# The suite is ~90 test targets and a compile error in any ONE of them aborts
+# the whole `cargo test` run silently -- it looks like a pass. `cargo build
+# --tests` first turns that into a loud, early failure; `--no-fail-fast` then
+# reports every failing target in one pass instead of the first one.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build all test targets
+        run: cargo build --tests
+      - name: Run the test suite
+        run: cargo test --no-fail-fast
+      - name: Reject CJK outside .cjk-allow
+        run: bash tools/check_cjk.sh

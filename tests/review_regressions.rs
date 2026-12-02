@@ -214,7 +214,11 @@ fn dollar_lands_on_last_char_not_mid_char() {
     // `中文`: the cursor sat mid-char, the block cursor vanished, and `x`
     // deleted nothing (real vim: `$x` removes 文).
     let mut f = edit("中文", 0, 0, &["$"]);
-    assert_eq!(f.cursor(), 3, "cursor lands at the start of the last char 文");
+    assert_eq!(
+        f.cursor(),
+        3,
+        "cursor lands at the start of the last char 文"
+    );
     f.feed(["x"]);
     assert_eq!(f.text(), "中");
 
@@ -329,7 +333,11 @@ fn dw_on_blank_line_with_indented_next_line_deletes_the_line() {
     // "foo\n  bar" — the old pin claimed a no-op and was wrong.
     let f = edit("foo\n\n  bar", 1, 0, &["d", "w"]);
     assert_eq!(f.text(), "foo\n  bar");
-    assert_eq!(f.cursor(), 6, "linewise delete parks on the first non-blank");
+    assert_eq!(
+        f.cursor(),
+        6,
+        "linewise delete parks on the first non-blank"
+    );
 }
 
 #[test]
@@ -451,13 +459,21 @@ fn gv_restores_forward_selection() {
     );
     assert_eq!(f.vim.mode_indicator(), "VISUAL");
     let (a, c, _) = f.vim.visual_selection().unwrap();
-    assert_eq!((a, c), (3, 0), "gv must restore the forward 0..3 span, cursor at start");
+    assert_eq!(
+        (a, c),
+        (3, 0),
+        "gv must restore the forward 0..3 span, cursor at start"
+    );
 
     // backward selections kept working before; keep them covered
     let f = edit("abcdef\nghijkl\n", 0, 3, &["v", "b", "<Esc>", "g", "v"]);
     let (a, c, _) = f.vim.visual_selection().unwrap();
     // gv re-anchors at the range start; the SPAN is what must survive
-    assert_eq!((a, c), (3, 0), "backward gv keeps the same span, cursor at start");
+    assert_eq!(
+        (a, c),
+        (3, 0),
+        "backward gv keeps the same span, cursor at start"
+    );
 }
 
 // ---- <c-a> lowercase modifier spellings ------------------------------------------
@@ -648,7 +664,6 @@ fn fuzz_random_key_sequences_hold_invariants() {
     .to_vec();
     let mut state: u64 = 0x5EED_2026;
     for round in 0..500 {
-
         let initial = match round % 7 {
             0 => "",
             1 => "a",
@@ -882,7 +897,11 @@ fn range_with_unset_named_mark_reports_e20() {
 fn bare_range_command_moves_to_last_address() {
     let mut f = Fixture::new("l1\nl2\nl3\nl4\nl5\n");
     f.feed([":", "2", ",", "5", "<CR>"]);
-    assert_eq!(f.line(), 4, ":2,5<CR> cursor lands on line 5 (last address)");
+    assert_eq!(
+        f.line(),
+        4,
+        ":2,5<CR> cursor lands on line 5 (last address)"
+    );
 
     // the single-address `:5` behavior is unchanged
     let mut f = Fixture::new("l1\nl2\nl3\n");
@@ -1246,11 +1265,17 @@ fn ex_substitute_trailing_count_clamps_at_eof_without_sliding() {
 
     let mut f = Fixture::at(buf, 0, 0);
     ex(&mut f, "5s/a/X/20");
-    assert_eq!(f.text(), "l1a\nl2a\nl3a\nl4a\nl5X\nl6X\nl7X\nl8X\nl9X\nl10X\n");
+    assert_eq!(
+        f.text(),
+        "l1a\nl2a\nl3a\nl4a\nl5X\nl6X\nl7X\nl8X\nl9X\nl10X\n"
+    );
 
     let mut f = Fixture::at(buf, 0, 0);
     ex(&mut f, "1,3s/a/X/2");
-    assert_eq!(f.text(), "l1a\nl2a\nl3X\nl4X\nl5a\nl6a\nl7a\nl8a\nl9a\nl10a\n");
+    assert_eq!(
+        f.text(),
+        "l1a\nl2a\nl3X\nl4X\nl5a\nl6a\nl7a\nl8a\nl9a\nl10a\n"
+    );
 
     // last line + count: no room below -> only the last line changes
     // (probe `:3s/a/X/2` on 3 lines)
@@ -1269,15 +1294,13 @@ fn e35_disarms_incsearch_preview() {
     f.feed(["/", "a", "b", "<C-u>", "<CR>"]);
     assert!(f.host.highlights.is_empty());
     assert_eq!(f.host.current_highlight, None);
-    assert!(f
-        .host
-        .statuses
-        .iter()
-        .any(|s| s.contains("E35")));
+    assert!(f.host.statuses.iter().any(|s| s.contains("E35")));
     // with a previous pattern the same path goes through set_pattern and
     // republishes, leaving no preview
     let mut f = Fixture::new("abc abc\n");
-    f.feed(["/", "a", "b", "c", "<CR>", "<BS>", "<BS>", "<BS>", "<C-u>", "<CR>"]);
+    f.feed([
+        "/", "a", "b", "c", "<CR>", "<BS>", "<BS>", "<BS>", "<C-u>", "<CR>",
+    ]);
     assert_eq!(f.host.highlights, vec![0..3, 4..7]);
 }
 
@@ -1453,7 +1476,12 @@ fn v_slash_pattern_extends_selection_and_keeps_visual() {
     let mut f = Fixture::new("foo bar\n");
     f.feed(["v", "/"]);
     feed_prompt(&mut f, "bar");
-    assert_eq!(f.vim.mode(), vimcore::mode::Mode::Visual { kind: vimcore::mode::VisualKind::Char });
+    assert_eq!(
+        f.vim.mode(),
+        vimcore::mode::Mode::Visual {
+            kind: vimcore::mode::VisualKind::Char
+        }
+    );
     assert_eq!(f.cursor(), 4, "cursor at the match start");
     // the selection includes the cursor char (visual semantics): anchor 0..cursor 4+1 = "foo b" -> d deletes it
     // (vim 9.1 probe `v/bar\rx` -> "ar\nbaz\n")
@@ -1469,7 +1497,9 @@ fn v_slash_cancel_keeps_selection_untouched() {
     assert!(f.host.statuses.iter().any(|s| s.contains("E486")));
     assert_eq!(
         f.vim.mode(),
-        vimcore::mode::Mode::Visual { kind: vimcore::mode::VisualKind::Char }
+        vimcore::mode::Mode::Visual {
+            kind: vimcore::mode::VisualKind::Char
+        }
     );
     // the selection is still vll's [0, 3)
     f.feed(["d"]);
@@ -1711,7 +1741,10 @@ fn unknown_set_option_reports_e518() {
         "statuses = {:?}",
         f.host.statuses
     );
-    assert_eq!(f.vim.options.tabstop, 4, "items after E518 no longer execute");
+    assert_eq!(
+        f.vim.options.tabstop, 4,
+        "items after E518 no longer execute"
+    );
 }
 
 #[test]
@@ -1725,8 +1758,14 @@ fn invalid_substitute_pattern_reports_compile_error() {
         f.feed_raw(vimcore::key::Key::char(c));
     }
     f.feed_raw(Key::enter());
-    assert!(f.host.statuses.iter().any(|s| s.contains("Invalid pattern")),
-        "statuses = {:?}", f.host.statuses);
+    assert!(
+        f.host
+            .statuses
+            .iter()
+            .any(|s| s.contains("Invalid pattern")),
+        "statuses = {:?}",
+        f.host.statuses
+    );
     // a pattern that failed to compile must not enter last_substitute (& must not replay a broken command)
     f.feed(["&"]);
     assert_eq!(f.text(), "a\n");
@@ -1760,7 +1799,11 @@ fn ime_commit_mid_session_is_one_undo_group() {
     assert_eq!(g.text(), "hello world");
     g.feed(["x"]); // an independent edit starts a new group
     g.feed(["u"]);
-    assert_eq!(g.text(), "hello world", "a dangling group must not swallow later edits");
+    assert_eq!(
+        g.text(),
+        "hello world",
+        "a dangling group must not swallow later edits"
+    );
 }
 
 #[test]
@@ -1777,13 +1820,21 @@ fn enter_as_char_arg_only_serves_replace() {
     assert!(f.host.bells > bells_before);
     assert_eq!(f.cursor(), 4);
     f.feed([";"]); // last_find is still 'a' -> lands on the 3rd a (offset 8)
-    assert_eq!(f.cursor(), 8, "; repeats the last successful f, not a newline search");
+    assert_eq!(
+        f.cursor(),
+        8,
+        "; repeats the last successful f, not a newline search"
+    );
     // m<CR>: illegal mark name -> bell, no message
     let mut g = Fixture::new("abc");
     let b0 = g.host.bells;
     g.feed(["m", "<CR>"]);
     assert!(g.host.bells > b0);
-    assert!(g.host.statuses.is_empty(), "statuses = {:?}", g.host.statuses);
+    assert!(
+        g.host.statuses.is_empty(),
+        "statuses = {:?}",
+        g.host.statuses
+    );
     // '<CR>: no mark -> bell; the message must not contain a bare newline (the old E20 text spanned lines)
     let mut h = Fixture::new("abc");
     h.feed(["'", "<CR>"]);
@@ -1823,7 +1874,10 @@ fn set_bad_numeric_value_reports_e521() {
             "set {bad}: statuses = {:?}",
             f.host.statuses
         );
-        assert_eq!(f.vim.options.tabstop, 4, "set {bad}: the value must not be rewritten");
+        assert_eq!(
+            f.vim.options.tabstop, 4,
+            "set {bad}: the value must not be rewritten"
+        );
     }
     // an unknown option name is still E518 (the two error classes do not cross)
     let mut f = Fixture::new("a\n");
@@ -1947,7 +2001,11 @@ fn esc_after_trailing_cluster_lands_on_cluster_start() {
     f.type_text("a\u{0301}");
     f.feed(["<Esc>"]);
     assert_eq!(f.text(), "a\u{0301}\n");
-    assert_eq!(f.cursor(), 0, "after Esc the cursor should sit at the grapheme-cluster start");
+    assert_eq!(
+        f.cursor(),
+        0,
+        "after Esc the cursor should sit at the grapheme-cluster start"
+    );
     // the following x deletes the whole cluster
     f.feed(["x"]);
     assert_eq!(f.text(), "\n", "x must delete the whole grapheme cluster");
@@ -1972,7 +2030,11 @@ fn esc_after_zwj_family_lands_on_first_member() {
     f.feed(["i"]);
     f.type_text(fam);
     f.feed(["<Esc>"]);
-    assert_eq!(f.cursor(), 0, "emoji family: the cursor should land on the first member");
+    assert_eq!(
+        f.cursor(),
+        0,
+        "emoji family: the cursor should land on the first member"
+    );
     f.feed(["x"]);
     assert_eq!(f.text(), "\n", "x must delete the whole family");
 }
@@ -1982,7 +2044,11 @@ fn dollar_parks_on_trailing_cluster_start() {
     // the `$` line-end landing is also the cluster start (the old implementation landed on the mark).
     // line "ab\u{0301}": a@0, b@1, mark@2..4; the mark's cluster starts at b (1)
     let f = edit("ab\u{0301}\n", 0, 0, &["$"]);
-    assert_eq!(f.cursor(), 1, "$ should land on b (the start of the cluster owning the mark)");
+    assert_eq!(
+        f.cursor(),
+        1,
+        "$ should land on b (the start of the cluster owning the mark)"
+    );
 }
 
 #[test]
@@ -1990,17 +2056,29 @@ fn j_onto_trailing_cluster_lands_on_cluster_start() {
     // j onto a line ending in a cluster: the display-column clamp must also land on the cluster start
     let f = edit("hello\nab\u{0301}\n", 0, 0, &["j"]);
     assert_eq!(f.line(), 1);
-    assert_eq!(f.cursor(), 6, "after j the cursor should land on 'a' (start of line 2)");
+    assert_eq!(
+        f.cursor(),
+        6,
+        "after j the cursor should land on 'a' (start of line 2)"
+    );
     // j down from column 1 -> lands on b (cluster start)
     let f = edit("hello\nab\u{0301}\n", 0, 1, &["j"]);
-    assert_eq!(f.cursor(), 7, "j should land on b (cluster start), not the mark");
+    assert_eq!(
+        f.cursor(),
+        7,
+        "j should land on b (cluster start), not the mark"
+    );
 }
 
 #[test]
 fn g_skips_trailing_combining_mark() {
     // g_ finds the last non-blank char: the trailing mark is not the landing spot, it falls to the base char
     let f = edit("ab\u{0301}\n", 0, 0, &["g", "_"]);
-    assert_eq!(f.cursor(), 1, "g_ should land on b (cluster start), not the mark");
+    assert_eq!(
+        f.cursor(),
+        1,
+        "g_ should land on b (cluster start), not the mark"
+    );
 }
 
 // ---- round 24: w/W semantics around the ideographic space (U+3000) -----------
@@ -2010,7 +2088,11 @@ fn w_skips_ideographic_space() {
     // U+3000 is is_whitespace: vim's w never stops on a blank char
     // a=1 byte, U+3000=3 bytes -> 'b' sits at 4
     let f = edit("a\u{3000}b\n", 0, 0, &["w"]);
-    assert_eq!(f.cursor(), 4, "w should skip the fullwidth space and land on b");
+    assert_eq!(
+        f.cursor(),
+        4,
+        "w should skip the fullwidth space and land on b"
+    );
     let f = edit("a\u{3000}b\n", 0, 0, &["W"]);
     assert_eq!(f.cursor(), 4, "same for W");
 }
@@ -2049,7 +2131,11 @@ fn till_stops_never_park_on_combining_mark() {
     // the cursor stays in place (visually the same composite char; byte-wise
     // vim would also land inside the combining char — the engine clamps to the cluster start)
     let f = edit("xa\u{0301}b\n", 0, 1, &["t", "b"]);
-    assert_eq!(f.cursor(), 1, "ta stop = start of the cluster before the hit (in place)");
+    assert_eq!(
+        f.cursor(),
+        1,
+        "ta stop = start of the cluster before the hit (in place)"
+    );
 }
 
 #[test]
@@ -2084,10 +2170,18 @@ fn w_skips_continuation_chars_attached_to_blanks() {
     let f = edit("a \u{0301}bc", 0, 0, &["w"]);
     assert_eq!(f.cursor(), 4, "w should cross space+mark and land on b");
     let f = edit("  \u{0301}abc", 0, 0, &["w"]);
-    assert_eq!(f.cursor(), 4, "a mark after indentation likewise belongs to the blank cluster");
+    assert_eq!(
+        f.cursor(),
+        4,
+        "a mark after indentation likewise belongs to the blank cluster"
+    );
     // "abc\ne \u{0301}fgh\nijk": the mark takes 2 bytes (6..8), the f cluster starts at 8
     let f = edit("abc\ne \u{0301}fgh\nijk", 0, 4, &["w"]);
-    assert_eq!(f.cursor(), 8, "cross-line case: w lands on the f cluster start, not on the mark");
+    assert_eq!(
+        f.cursor(),
+        8,
+        "cross-line case: w lands on the f cluster start, not on the mark"
+    );
 }
 
 #[test]
@@ -2099,8 +2193,16 @@ fn standalone_mark_line_is_its_own_cluster() {
     // line's newline, so x would delete the newline and join the lines.
     let f = edit("x\n\u{0301}", 0, 0, &["w"]);
     assert_eq!(f.line(), 1, "w should reach the mark line");
-    assert_eq!(f.cursor(), 2, "the landing is the mark itself (a standalone cluster, line-start shape)");
-    assert_ne!(f.cursor(), f.buf.line_end(0), "must not stop at the previous line's newline position");
+    assert_eq!(
+        f.cursor(),
+        2,
+        "the landing is the mark itself (a standalone cluster, line-start shape)"
+    );
+    assert_ne!(
+        f.cursor(),
+        f.buf.line_end(0),
+        "must not stop at the previous line's newline position"
+    );
 
     // $ on a standalone-mark line: the landing stays inside the line (the mark), never past the line boundary
     let f = edit("ab\n\u{0301}", 0, 3, &["$"]);
@@ -2118,9 +2220,17 @@ fn zwj_at_line_start_does_not_glue_following_starter() {
     // bare base char (the visible char was the one that should have gone).
     // "ab\n\u{200D}b": ZWJ occupies 3..6, b at 6
     let mut f = edit("ab\n\u{200D}b", 1, 0, &["$"]);
-    assert_eq!(f.cursor(), 6, "$ lands on the visible b, not the invisible ZWJ");
+    assert_eq!(
+        f.cursor(),
+        6,
+        "$ lands on the visible b, not the invisible ZWJ"
+    );
     f.feed(["x"]);
-    assert_eq!(f.text(), "ab\n\u{200D}", "x deletes b; the standalone line-start ZWJ survives");
+    assert_eq!(
+        f.text(),
+        "ab\n\u{200D}",
+        "x deletes b; the standalone line-start ZWJ survives"
+    );
     // buffer-start form: the starter after ZWJ is likewise not glued
     let f = Fixture::new("\u{200D}b");
     assert_eq!(
@@ -2219,8 +2329,16 @@ fn r_multibyte_on_zwj_line_end_does_not_panic() {
     f.feed(["r", "中"]);
     // b+ZWJ is already one cluster (ZWJ attaches to the preceding char); replace
     // it wholly with 中; \n does not enter the cluster
-    assert_eq!(f.text(), "a中\ncd", "r中 replaces the b+ZWJ cluster without eating the newline");
-    assert_eq!(f.cursor(), 1, "cursor lands at the start of the replaced cluster");
+    assert_eq!(
+        f.text(),
+        "a中\ncd",
+        "r中 replaces the b+ZWJ cluster without eating the newline"
+    );
+    assert_eq!(
+        f.cursor(),
+        1,
+        "cursor lands at the start of the replaced cluster"
+    );
 }
 
 #[test]
@@ -2261,7 +2379,11 @@ fn sentence_object_on_multibyte_cursor_char() {
     let mut f = Fixture::new("Hi. 你好 ok");
     f.vim.cursor.offset = 4; // start of '你'
     f.feed(["d", "i", "s"]);
-    assert_eq!(f.text(), "Hi. ", "dis should delete the sentence under the cursor");
+    assert_eq!(
+        f.text(),
+        "Hi. ",
+        "dis should delete the sentence under the cursor"
+    );
 }
 
 #[test]
@@ -2299,7 +2421,11 @@ fn count_undo_steps_and_edge_bell() {
     let f = mk(&["2", "u"]);
     assert_eq!(f.text(), "aa\nbbb\nccc\n", "2u undoes two steps");
     let f = mk(&["3", "u"]);
-    assert_eq!(f.text(), "aaa\nbbb\nccc\n", "3u undoes three steps to the bottom");
+    assert_eq!(
+        f.text(),
+        "aaa\nbbb\nccc\n",
+        "3u undoes three steps to the bottom"
+    );
     let f = mk(&["5", "u"]);
     assert_eq!(f.text(), "aaa\nbbb\nccc\n", "5u undoes to the bottom");
     assert_eq!(f.host.bells, 1, "exactly one bell at the history edge");
@@ -2322,7 +2448,11 @@ fn undo_to_bottom_restores_initial_text() {
     f.type_text("X");
     f.feed(["<Esc>"]);
     f.feed([">", ">", "<", "<", "~"]);
-    assert_ne!(f.text(), initial, "precondition: the sequence did change the text");
+    assert_ne!(
+        f.text(),
+        initial,
+        "precondition: the sequence did change the text"
+    );
 
     let mut depth = 0;
     loop {
@@ -2334,7 +2464,11 @@ fn undo_to_bottom_restores_initial_text() {
         depth += 1;
         assert!(depth <= 100, "u did not hit the bottom within 100 steps");
     }
-    assert_eq!(f.text(), initial, "undo to the bottom must restore the initial buffer");
+    assert_eq!(
+        f.text(),
+        initial,
+        "undo to the bottom must restore the initial buffer"
+    );
 }
 
 #[test]
@@ -2346,7 +2480,11 @@ fn substitute_and_block_insert_are_single_undo_groups() {
     assert_eq!(f.text(), "bbb\nbbb\nbbb\n");
     let groups_before = f.host.group_count;
     f.feed(["u"]);
-    assert_eq!(f.text(), "aaa\naaa\naaa\n", "the whole :s is one undo group");
+    assert_eq!(
+        f.text(),
+        "aaa\naaa\naaa\n",
+        "the whole :s is one undo group"
+    );
     assert!(f.host.group_count >= groups_before); // (u does not create groups)
 
     let mut g = Fixture::new("ab\ncd\nef\n");
@@ -2357,7 +2495,11 @@ fn substitute_and_block_insert_are_single_undo_groups() {
     g.feed(["<Esc>"]);
     assert_eq!(g.text(), "Xab\nXcd\nef\n");
     g.feed(["u"]);
-    assert_eq!(g.text(), "ab\ncd\nef\n", "block I session incl. the copy body is one undo group");
+    assert_eq!(
+        g.text(),
+        "ab\ncd\nef\n",
+        "block I session incl. the copy body is one undo group"
+    );
 }
 
 #[test]
@@ -2441,7 +2583,11 @@ fn gv_after_undo_reselects_the_original_selection() {
     assert_eq!(f.text(), "abcdef\nsecond\n");
     f.feed(["g", "v"]);
     f.feed(["d"]);
-    assert_eq!(f.text(), "def\nsecond\n", "gv revives the original selection abc and deletes it");
+    assert_eq!(
+        f.text(),
+        "def\nsecond\n",
+        "gv revives the original selection abc and deletes it"
+    );
 }
 
 #[test]
@@ -2453,13 +2599,23 @@ fn gv_after_linewise_delete_still_targets_the_surviving_line() {
     f.feed(["V", "j", "d"]);
     assert_eq!(f.text(), "ccc\nddd\n");
     f.feed(["g", "v", "d"]);
-    assert_eq!(f.text(), "ddd\n", "gv reselects the surviving line ccc and deletes it");
+    assert_eq!(
+        f.text(),
+        "ddd\n",
+        "gv reselects the surviving line ccc and deletes it"
+    );
 }
 
 // ---- round 28: empty linewise delete leaves registers alone (vim 9.1 PTY probe) ---
 
 fn unnamed(f: &Fixture) -> Option<String> {
-    f.vim.registers.lock().unwrap().get('"').cloned().map(|r| r.text.clone())
+    f.vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('"')
+        .cloned()
+        .map(|r| r.text.clone())
 }
 
 #[test]
@@ -2481,7 +2637,16 @@ fn empty_linewise_delete_leaves_registers_alone() {
         f.feed(keys.iter().copied());
         assert_eq!(f.text(), "");
         assert_eq!(unnamed(&f), None, "keys {keys:?} must not write unnamed");
-        assert_eq!(f.vim.registers.lock().unwrap().get('1').cloned().map(|r| r.text.clone()), None);
+        assert_eq!(
+            f.vim
+                .registers
+                .lock()
+                .unwrap()
+                .get('1')
+                .cloned()
+                .map(|r| r.text.clone()),
+            None
+        );
     }
 }
 
@@ -2496,9 +2661,22 @@ fn empty_linewise_yank_stores_an_empty_line() {
     let mut f = Fixture::new("");
     f.feed(["y", "y"]);
     assert_eq!(unnamed(&f), Some(String::new()));
-    assert_eq!(f.vim.registers.lock().unwrap().get('0').cloned().map(|r| r.text.clone()), Some(String::new()));
+    assert_eq!(
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('0')
+            .cloned()
+            .map(|r| r.text.clone()),
+        Some(String::new())
+    );
     f.feed(["p"]);
-    assert_eq!(f.text(), "\n\n", "empty-buffer yy+p opens one empty line (vim lines=1→2)");
+    assert_eq!(
+        f.text(),
+        "\n\n",
+        "empty-buffer yy+p opens one empty line (vim lines=1→2)"
+    );
 }
 
 // ---- round 28: :s flag validation (E488) and the `e` flag ----------------------
@@ -2517,7 +2695,11 @@ fn substitute_rejects_junk_flags_with_e488() {
     // typo'd flag quietly changed the text.
     let mut f = Fixture::new("aaa zzz\n");
     ex(&mut f, "s/a/X/z");
-    assert_eq!(f.text(), "aaa zzz\n", "a junk flag must keep the whole command from running");
+    assert_eq!(
+        f.text(),
+        "aaa zzz\n",
+        "a junk flag must keep the whole command from running"
+    );
     assert!(
         f.host.statuses.iter().any(|s| s.contains("E488")),
         "statuses = {:?}",
@@ -2540,7 +2722,11 @@ fn substitute_e_flag_suppresses_the_miss_report() {
     let mut f = Fixture::new("aaa zzz\n");
     ex(&mut f, "s/q/W/e");
     assert_eq!(f.text(), "aaa zzz\n");
-    assert!(f.host.statuses.is_empty(), "statuses = {:?}", f.host.statuses);
+    assert!(
+        f.host.statuses.is_empty(),
+        "statuses = {:?}",
+        f.host.statuses
+    );
     // without e, E486 is still reported
     let mut f = Fixture::new("aaa zzz\n");
     ex(&mut f, "s/q/W/");
@@ -2554,7 +2740,12 @@ fn block_dollar_delete_extends_to_every_line_end() {
     // vim 9.1 probe: `<C-v>j$d` → ['','','def'] — the block extends to **every**
     // line's end. The old engine treated $ as an ordinary motion and deleted
     // only up to the cursor line's $ column ("g line here").
-    let f = edit("long line here\nabc\ndef\n", 0, 0, &["<C-v>", "j", "$", "d"]);
+    let f = edit(
+        "long line here\nabc\ndef\n",
+        0,
+        0,
+        &["<C-v>", "j", "$", "d"],
+    );
     assert_eq!(f.text(), "\n\ndef\n");
 }
 
@@ -2562,7 +2753,12 @@ fn block_dollar_delete_extends_to_every_line_end() {
 fn block_dollar_ignores_the_anchor_column() {
     // vim 9.1 probe: `<C-v>jll$d` yields the same as `<C-v>j$d` — once $ is
     // pressed the anchor column is out of play and each row is covered whole.
-    let f = edit("long line here\nabc\ndef\n", 0, 0, &["<C-v>", "j", "l", "l", "$", "d"]);
+    let f = edit(
+        "long line here\nabc\ndef\n",
+        0,
+        0,
+        &["<C-v>", "j", "l", "l", "$", "d"],
+    );
     assert_eq!(f.text(), "\n\ndef\n");
 }
 
@@ -2598,7 +2794,14 @@ fn block_dollar_yank_register_is_unpadded() {
     // vim 9.1 probe (:reg): a $ block yank's register holds unpadded whole-row text
     let mut f = Fixture::at("long line here\nabc\ndef\n", 0, 0);
     f.feed(["<C-v>", "j", "$", "y"]);
-    let reg = f.vim.registers.lock().unwrap().get('"').cloned().expect("unnamed set");
+    let reg = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('"')
+        .cloned()
+        .expect("unnamed set");
     assert_eq!(reg.text, "long line here\nabc");
     assert_eq!(reg.kind, vimcore::registers::RegisterKind::Blockwise);
 }
@@ -2612,10 +2815,21 @@ fn block_delete_stores_the_block_for_paste() {
     // wrote no register at all.
     let mut f = Fixture::at("long line here\nabc\ndef\n", 0, 0);
     f.feed(["<C-v>", "j", "l", "l", "d"]);
-    let reg = f.vim.registers.lock().unwrap().get('"').cloned().expect("unnamed set");
+    let reg = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('"')
+        .cloned()
+        .expect("unnamed set");
     assert_eq!(reg.text, "lon\nabc");
     assert_eq!(reg.kind, vimcore::registers::RegisterKind::Blockwise);
-    assert_eq!(f.vim.registers.lock().unwrap().get('0'), None, "delete must not enter \"0");
+    assert_eq!(
+        f.vim.registers.lock().unwrap().get('0'),
+        None,
+        "delete must not enter \"0"
+    );
     // p pastes it back
     f.feed(["g", "g", "0", "p"]);
     assert_eq!(f.text(), "glon line here\n abc\ndef\n");
@@ -2646,7 +2860,14 @@ fn block_yank_keeps_rows_unpadded() {
     // padding is a put-side concern).
     let mut f = Fixture::at("long line here\nabc\ndef\n", 0, 0);
     f.feed(["<C-v>", "j", "l", "l", "y"]);
-    let reg = f.vim.registers.lock().unwrap().get('"').cloned().expect("unnamed set");
+    let reg = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('"')
+        .cloned()
+        .expect("unnamed set");
     assert_eq!(reg.text, "lon\nabc");
 }
 
@@ -2662,7 +2883,11 @@ fn visual_block_put_swaps_with_the_deleted_selection() {
     f.feed(["j", "j", "<C-v>", "j", "p"]);
     assert_eq!(f.text(), "ab\nef\naj\nel\n");
     f.feed(["p"]);
-    assert_eq!(f.text(), "ab\nef\naij\nekl\n", "the second p pastes back the deleted block (swap)");
+    assert_eq!(
+        f.text(),
+        "ab\nef\naij\nekl\n",
+        "the second p pastes back the deleted block (swap)"
+    );
 }
 
 #[test]
@@ -2675,7 +2900,13 @@ fn visual_put_leaves_the_explicit_paste_register_alone() {
     f.feed(["w", "v", "i", "w", "\"", "a", "p"]);
     assert_eq!(f.text(), "aaa aaa\n");
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('a').cloned().map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('a')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("aaa".to_owned()),
         "the source register must not be overwritten by the deleted text"
     );
@@ -2941,10 +3172,14 @@ fn ex_put_anchors_on_the_range_not_the_cursor() {
 }
 
 #[test]
-fn ex_put_empty_charwise_register_keeps_the_cursor() {
-    // `:0pu x` with an EMPTY charwise register: put inserts nothing, so
-    // pasted == 0. The old `anchor + pasted - 1` underflowed (anchor == 0)
-    // and the general shape also walked the cursor up a line.
+fn ex_put_forces_linewise_even_for_charwise_registers() {
+    // vim's `ex_put` calls `do_put` with PUT_LINE (register.c), which
+    // overrides the register TYPE — so an EMPTY CHARWISE register lands one
+    // empty line, unlike the normal-mode `p` that inserts nothing. Oracle
+    // (vim 9.1, typeahead `:let @x=""` then `:0pu x` on `one\ntwo\n`):
+    // buffer `\none\ntwo\n`, cursor line 1 col 1. The old pin asserted "no
+    // paste at all", taken from the `p` rule; the same shape without the
+    // forced-linewise step also underflowed `anchor + pasted - 1` at anchor 0.
     let mut f = Fixture::new("one\ntwo\n");
     f.vim.registers.lock().unwrap().store(
         'x',
@@ -2954,10 +3189,19 @@ fn ex_put_empty_charwise_register_keeps_the_cursor() {
     f.feed([":", "0", "p", "u", " ", "x", "<CR>"]);
     assert_eq!(
         f.text(),
-        "one\ntwo\n",
-        "an empty charwise register pastes nothing"
+        "\none\ntwo\n",
+        ":put forces the charwise register to lines, so the empty one is an empty line"
     );
-    assert_eq!(f.line(), 0, "the cursor does not move");
+    assert_eq!(f.line(), 0, "the cursor parks on the pasted line");
+    // ... while plain `p` keeps the stored kind and places nothing
+    let mut g = Fixture::new("one\ntwo\n");
+    g.vim.registers.lock().unwrap().store(
+        'x',
+        String::new(),
+        vimcore::registers::RegisterKind::Charwise,
+    );
+    g.feed(["G", "p"]);
+    assert_eq!(g.text(), "one\ntwo\n", "p does not force linewise");
 }
 
 #[test]
@@ -3172,7 +3416,12 @@ fn pipeline_reports_unknown_when_a_declined_key_precedes_a_wait() {
 fn move_copy_full_spelling_works() {
     let mut f = Fixture::new("alpha\nbeta\ngamma\ndelta\n");
     f.feed([":", "m", "o", "v", "e", " ", "2", "<CR>"]);
-    assert_eq!(f.text(), "beta\nalpha\ngamma\ndelta\n", "{:?}", f.host.statuses);
+    assert_eq!(
+        f.text(),
+        "beta\nalpha\ngamma\ndelta\n",
+        "{:?}",
+        f.host.statuses
+    );
 
     let mut g = Fixture::new("alpha\nbeta\ngamma\ndelta\n");
     g.feed([":", "c", "o", "p", "y", " ", "1", "<CR>"]);
@@ -3313,7 +3562,9 @@ fn print_takes_count() {
 #[test]
 fn substitute_print_flags_and_refused_amp() {
     let mut f = Fixture::new("alpha\nbeta\n");
-    f.feed([":", "1", ",", "1", "s", "/", "a", "/", "Z", "/", "p", "<CR>"]);
+    f.feed([
+        ":", "1", ",", "1", "s", "/", "a", "/", "Z", "/", "p", "<CR>",
+    ]);
     assert_eq!(f.text(), "Zlpha\nbeta\n");
     assert_eq!(f.host.statuses, ["Zlpha"], "the substituted line prints");
 
@@ -3348,4 +3599,206 @@ fn pending_unknown_char_appends() {
     f.vim.set_pending_unknown_char(Some('c'));
     f.vim.set_pending_unknown_char(None);
     assert_eq!(f.vim.take_pending_unknown_chars(), Vec::<char>::new());
+}
+
+// ---- round 36: the linewise register's terminator + drag-published marks ---
+
+/// A LINEWISE register is newline-terminated even when its source line had
+/// no newline (vim stores yanked LINES, and the terminator belongs to the
+/// line). Oracle (`abc\ndef` with `'eol'` off, `2GY`): `getreg('"') == "def\n"`,
+/// `'"'` type `V`, `:reg` shows `def^J` — while the engine stored the bare
+/// `"def"` and each read side patched the byte back on individually.
+/// Source: vim src/register.c op_yank (y_array line model).
+#[test]
+fn linewise_register_keeps_its_terminator_on_a_noeol_line() {
+    let mut f = Fixture::new("abc\ndef");
+    f.feed(["2", "G", "Y"]);
+    let stored = f.vim.registers.lock().unwrap().get('"').cloned().unwrap();
+    assert_eq!(stored.text, "def\n", "the terminator is a write-side rule");
+    assert_eq!(
+        stored.kind,
+        vimcore::registers::RegisterKind::Linewise,
+        "Y stays linewise on the newline-less tail line"
+    );
+
+    // same for the delete side (oracle `2Gdd`: `""` == "def\n", type V)
+    let mut g = Fixture::new("abc\ndef");
+    g.feed(["2", "G", "d", "d"]);
+    assert_eq!(g.text(), "abc\n", "the noeol last line still disappears");
+    assert_eq!(unnamed(&g).as_deref(), Some("def\n"));
+
+    // and the paste is unaffected: oracle `2GY` + `Gp` on the same buffer
+    // gives ["abc","def","def"]
+    let mut h = Fixture::new("abc\ndef");
+    h.feed(["2", "G", "Y", "G", "p"]);
+    assert_eq!(h.text(), "abc\ndef\ndef\n", "got {:?}", h.text());
+}
+
+/// A host drag (`set_visual_range`) IS a selection: `'<`/`'>` must follow it.
+/// The function wrote `visual_anchor` but never published
+/// `marks.active_visual`, so a visual `:` command resolved against the
+/// PREVIOUS session's range — oracle (a 5-line buffer, drag rows 2-3, `:d`)
+/// deletes the dragged rows, while the engine either reported E20 (no
+/// selection recorded yet) or silently deleted a stale, different range.
+/// The sibling `set_cursor_offset` publishes the same way.
+/// Source: vim src/mouse.c (drag sets VIsual + curwin->w_cursor).
+#[test]
+fn visual_drag_publishes_the_active_range() {
+    let mut f = Fixture::new("aa\nbb\ncc\ndd\nee\n");
+    f.vim.set_visual_range(&f.buf, 3, 6);
+    assert_eq!(
+        f.vim.marks.active_visual(),
+        Some((3, 7)),
+        "the drag's range is live, with the exclusive end one grapheme past"
+    );
+    f.feed([":", "d", "<CR>"]);
+    assert_eq!(f.text(), "aa\ndd\nee\n", "got {:?}", f.text());
+    assert!(
+        !f.host.statuses.iter().any(|s| s.contains("E20")),
+        "no E20 for a selection the host just made: {:?}",
+        f.host.statuses
+    );
+
+    // a PREVIOUS visual session must not survive the drag: without the fix
+    // `:d` deleted the old rows 2-3 and left the dragged ones alone
+    let mut g = Fixture::new("aa\nbb\ncc\ndd\nee\n");
+    g.feed(["V", "j", "<Esc>"]);
+    g.vim.set_visual_range(&g.buf, 3, 6);
+    g.feed([":", "d", "<CR>"]);
+    assert_eq!(g.text(), "aa\ndd\nee\n", "got {:?}", g.text());
+}
+
+// ---- round 37: visual put with an empty register deletes FIRST -------------
+//
+// `nv_put_opt` (src/normal.c) retypes the command as `cap->cmdchar = 'd'` and
+// runs `nv_operator` + `do_pending_operator` under `++msg_silent` BEFORE
+// `do_put` ever looks at the register, so an empty register cannot save the
+// selection. `do_put` then reports E353 at its `end:` label, which is also
+// where `VIsual_active = FALSE` lives — visual mode ends with the failure.
+//
+// This overturns "round 4 fix #7" (see [`put_with_empty_register_…`] in
+// tests/parity_round4.rs), which claimed the opposite; re-tested with
+// /usr/bin/vim 9.1 on `aa\nbb\ncc\ndd\n`:
+//   Vp   -> bb|cc|dd, mode n, `""` = linewise "aa\n", '<> = 1:1..1:3
+//   vlp  -> b|cc|dd   ('<'> collapses to 1:1..1:1, unlike `vld`'s 1:1..1:2)
+//   VP   -> bb|cc|dd, `""` stays EMPTY (keep_registers deletes into `_`)
+//   <C-v>jjp -> a|b|c|dd, cursor 1:1, '<'> = 1:1..1:1
+
+#[test]
+fn failed_visual_put_leaves_the_delete_as_its_only_change() {
+    // the register the delete filled is the one vim shows: `Vp` on a cold
+    // session still puts the deleted line back afterwards
+    let mut f = Fixture::new("aa\nbb\ncc\ndd\n");
+    f.feed(["V", "p"]);
+    assert_eq!(f.text(), "bb\ncc\ndd\n", "got {:?}", f.text());
+    assert_eq!(
+        f.vim.marks.last_visual,
+        Some((0, 3, vimcore::mode::VisualKind::Line)),
+        "the line-kind gv range is the SURVIVING line, exactly like `Vd`"
+    );
+    let mut g = Fixture::new("aa\nbb\ncc\ndd\n");
+    g.feed(["V", "d"]);
+    assert_eq!(g.text(), f.text(), "Vp and Vd leave the same buffer");
+    assert_eq!(
+        g.vim.marks.last_visual, f.vim.marks.last_visual,
+        "…and the same gv range"
+    );
+}
+
+#[test]
+fn failed_charwise_visual_put_collapses_the_selection_to_the_cursor() {
+    // `vlp` deletes ONE char and leaves '<' == '>'; `vld` spans the deleted
+    // char. The collapse comes from do_put's `b_op_start = b_op_end = cursor`
+    // being copied into b_visual by nv_put_opt's was_visual tail.
+    let mut f = Fixture::new("aa\nbb\ncc\ndd\n");
+    f.feed(["v", "l", "p"]);
+    // `v l` is INCLUSIVE, so both `a`s go: line 1 survives as an empty line
+    // (oracle 9.1: buffer `\nbb\ncc\ndd\n`, '<' == '>' == 1:1)
+    assert_eq!(f.text(), "\nbb\ncc\ndd\n", "got {:?}", f.text());
+    let (lo, hi, _) = f.vim.marks.last_visual.expect("gv range set");
+    assert_eq!(lo, hi, "charwise gv collapses onto the deletion point");
+}
+
+#[test]
+fn failed_visual_put_keeps_visual_for_the_spec_registers_only() {
+    // `"%`/`"#`/`"/`/`".`/`":`/`"=` bail out of do_put through get_spec_reg's
+    // plain `return`, which skips the `end:` label — so the selection STAYS
+    // alive (and alive-but-collapsed: oracle `V"#px` deletes the surviving
+    // line, not the original three).
+    let mut f = Fixture::new("aa\nbb\ncc\ndd\n");
+    f.feed(["V", "\"", "#", "p"]);
+    assert_eq!(f.text(), "bb\ncc\ndd\n", "the delete still ran");
+    assert_eq!(
+        f.vim.mode_indicator(),
+        "V-LINE",
+        "vim 9.1: still in Visual after E23, got {:?}",
+        f.vim.mode_indicator()
+    );
+    f.feed(["x"]);
+    assert_eq!(f.text(), "cc\ndd\n", "the collapsed selection is live");
+
+    // an ordinary empty register is the opposite: E353 ends Visual
+    let mut g = Fixture::new("aa\nbb\ncc\ndd\n");
+    g.feed(["V", "\"", "a", "p"]);
+    assert_eq!(g.text(), "bb\ncc\ndd\n");
+    assert_eq!(g.vim.mode_indicator(), "", "E353 clears VIsual_active");
+}
+
+#[test]
+fn failed_visual_put_records_the_delete_for_dot_repeat() {
+    // vim's redo entry is built from the retyped `d`, so `.` repeats the
+    // DELETE and not a put of the register the delete just filled:
+    // `Vp.` on aa|bb|cc|dd → bb|cc|dd then cc|dd. The engine used to leave
+    // `.` at whatever preceded the failed command.
+    let mut f = Fixture::new("aa\nbb\ncc\n");
+    f.feed(["V", "p", "."]);
+    assert_eq!(f.text(), "cc\n", "got {:?}", f.text());
+
+    // a MACRO keeps the literal keys (`@a` really runs `Vp` again, and by then
+    // the register is no longer empty) — vim stashes the redo buffer with
+    // `nottyped`, which never reaches recordbuff
+    let mut g = Fixture::new("aa\nbb\ncc\ndd\n");
+    g.feed(["q", "a", "V", "p", "q"]);
+    assert_eq!(g.text(), "bb\ncc\ndd\n", "the recording runs the put");
+    g.feed(["@", "a"]);
+    // `""` now holds "aa\n", so the replayed `Vp` deletes `bb` AND puts it back
+    // above `cc` (oracle 9.1 `qaVpq@a` -> aa|cc|dd)
+    assert_eq!(g.text(), "aa\ncc\ndd\n", "got {:?}", g.text());
+    g.feed(["@", "a"]);
+    // …and the next round leaves the buffer where the FIRST `Vp` did, because
+    // the delete and the put trade the same two lines (oracle `qaVpq@a@a`)
+    assert_eq!(g.text(), "bb\ncc\ndd\n", "got {:?}", g.text());
+}
+
+#[test]
+fn failed_block_visual_put_deletes_the_block_and_ends_visual() {
+    let mut f = Fixture::new("aa\nbb\ncc\ndd\n");
+    f.feed(["<C-v>", "j", "j", "p"]);
+    assert_eq!(f.text(), "a\nb\nc\ndd\n", "got {:?}", f.text());
+    assert_eq!(f.cursor(), 0, "the cursor parks at the block's first row");
+    assert_eq!(f.vim.mode_indicator(), "", "do_put's end: clears Visual");
+    assert_eq!(
+        unnamed_reg(&f),
+        Some((
+            "a\nb\nc".to_owned(),
+            vimcore::registers::RegisterKind::Blockwise
+        )),
+        "the deleted block lands in the unnamed register"
+    );
+
+    // the blackhole arm: `<C-v>jjP` deletes but records NOTHING
+    let mut g = Fixture::new("aa\nbb\ncc\ndd\n");
+    g.feed(["<C-v>", "j", "j", "P"]);
+    assert_eq!(g.text(), "a\nb\nc\ndd\n");
+    assert_eq!(unnamed_reg(&g), None, "P deletes into the blackhole");
+}
+
+fn unnamed_reg(f: &Fixture) -> Option<(String, vimcore::registers::RegisterKind)> {
+    f.vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('"')
+        .cloned()
+        .map(|r| (r.text, r.kind))
 }
