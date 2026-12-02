@@ -10,7 +10,7 @@
 //! — all noeol-shape expectations below are counted as write-back bytes (i.e. vim's internal buffer text).
 //!
 //! Scope: src/motions.rs + src/word.rs + src/objects.rs + src/ops.rs's span_from_motion +
-//! src/tables.rs command table + cmdline.rs's search motion.
+//! src/tables.rs command table + src/cmdline/mod.rs's search motion.
 //! Deduplicated against NOTES.md's 77 known divergences, the 50 round-31 audit items and the 59
 //! round-32 audit items (audit2's A series just fixed TAB virtual columns/section jumps, the B
 //! series just fixed the aw whitespace matrix/cw≡ce/object counts across lines — this round hunts
@@ -49,15 +49,27 @@ fn b1_noeol_last_word_dw_cw_one_char_short() {
     // internal text (consistent with the audit2 C series' noeol-shape convention). Semantic point:
     // `w` lands on the phantom line at buffer end, dw/cw cover the whole last word.
     let f = edit("abc def", 0, 4, &["d", "w"]);
-    assert_eq!(f.text(), "abc ", "vim: on a noeol last word dw deletes all of def (w lands on the phantom line)");
+    assert_eq!(
+        f.text(),
+        "abc ",
+        "vim: on a noeol last word dw deletes all of def (w lands on the phantom line)"
+    );
 
     let f = edit("abc", 0, 0, &["d", "w"]);
-    assert_eq!(f.text(), "", "vim: dw on a single-word noeol buffer deletes everything");
+    assert_eq!(
+        f.text(),
+        "",
+        "vim: dw on a single-word noeol buffer deletes everything"
+    );
 
     let mut f = edit("abc def", 0, 4, &["c", "w"]);
     f.type_text("XY");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "abc XY", "vim: on a noeol last word cw ≡ ce covers all of def, f must not survive");
+    assert_eq!(
+        f.text(),
+        "abc XY",
+        "vim: on a noeol last word cw ≡ ce covers all of def, f must not survive"
+    );
 }
 
 // ------------------------------------------------ B2 (P2) line-end `dl`/`cl`/`d<Space>` should behave like x
@@ -71,15 +83,27 @@ fn b1_noeol_last_word_dw_cw_one_char_short() {
 #[test]
 fn b2_exclusive_l_under_operator_includes_char_at_line_end() {
     let f = edit("ab\n", 0, 1, &["d", "l"]);
-    assert_eq!(f.text(), "a\n", "vim: dl at line end ≡ x, deletes the last character");
+    assert_eq!(
+        f.text(),
+        "a\n",
+        "vim: dl at line end ≡ x, deletes the last character"
+    );
 
     let f = edit("ab\n", 0, 1, &["d", " "]);
-    assert_eq!(f.text(), "a\n", "vim: d<Space> at line end same as dl (Space is an alias of l)");
+    assert_eq!(
+        f.text(),
+        "a\n",
+        "vim: d<Space> at line end same as dl (Space is an alias of l)"
+    );
 
     let mut f = edit("ab\n", 0, 1, &["c", "l"]);
     f.type_text("XY");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "aXY\n", "vim: cl at line end rewrites the last character");
+    assert_eq!(
+        f.text(),
+        "aXY\n",
+        "vim: cl at line end rewrites the last character"
+    );
 }
 
 // ------------------------------------------------ B3 (P2) the `!` filter operator is missing
@@ -92,8 +116,17 @@ fn b2_exclusive_l_under_operator_includes_char_at_line_end() {
 /// moves, X deletes a character, Y enters insert), corrupting the buffer.
 #[test]
 fn b3_filter_operator_unbound() {
-    let f = edit("hello\n", 0, 0, &["!", "!", "e", "c", "h", "o", " ", "X", "Y", "<CR>"]);
-    assert_eq!(f.text(), "XY\n", "vim: !!echo XY<CR> replaces the current line with the command output");
+    let f = edit(
+        "hello\n",
+        0,
+        0,
+        &["!", "!", "e", "c", "h", "o", " ", "X", "Y", "<CR>"],
+    );
+    assert_eq!(
+        f.text(),
+        "XY\n",
+        "vim: !!echo XY<CR> replaces the current line with the command output"
+    );
 }
 
 // ------------------------------------------------ B4 (P2) the `=` indent operator is missing
@@ -110,7 +143,11 @@ fn b4_indent_operator_unbound() {
     f.feed([":"]);
     f.type_text("set lisp");
     f.feed(["<CR>", "2", "g", "g", "=", "="]);
-    assert_eq!(f.text(), "(defun foo\n bar)\n", "vim: == reindents the current line by the 'lisp' rules");
+    assert_eq!(
+        f.text(),
+        "(defun foo\n bar)\n",
+        "vim: == reindents the current line by the 'lisp' rules"
+    );
 }
 
 // ------------------------------------------------ B5 (P3) the `gm` screen-line-middle jump is missing
@@ -124,7 +161,11 @@ fn b4_indent_operator_unbound() {
 fn b5_gm_middle_of_screenline_unbound() {
     let line = "x".repeat(200);
     let f = edit(&format!("{line}\n"), 0, 0, &["g", "m"]);
-    assert_eq!(f.cursor(), 40, "vim: gm lands at the middle of the screen line (column 41)");
+    assert_eq!(
+        f.cursor(),
+        40,
+        "vim: gm lands at the middle of the screen line (column 41)"
+    );
 }
 
 // ------------------------------------------------ B6 (P2) `gj`/`gk` do not move by screen lines
@@ -139,14 +180,23 @@ fn b5_gm_middle_of_screenline_unbound() {
 fn b6_gj_gk_move_screen_lines_not_buffer_lines() {
     let line = "x".repeat(200);
     let f = edit(&format!("{line}\nnext\n"), 0, 0, &["g", "j"]);
-    assert_eq!(f.line(), 0, "vim: gj stays on the same buffer line (moving down one screen line within the soft wrap)");
-    assert_eq!(f.cursor(), 80, "vim: gj lands at the start of the second displayed line (0-based column 80)");
+    assert_eq!(
+        f.line(),
+        0,
+        "vim: gj stays on the same buffer line (moving down one screen line within the soft wrap)"
+    );
+    assert_eq!(
+        f.cursor(),
+        80,
+        "vim: gj lands at the start of the second displayed line (0-based column 80)"
+    );
 }
 
 // ------------------------------------------------ B7 (P2) search-operator column-1 landing does not promote to linewise
 
 /// **B7 (P2)**: `d/pat`'s span hand-builds `OpSpan { linewise: false }` in
-/// cmdline.rs::search_motion_operator, **bypassing** ops::span_from_motion's column-1
+/// `CmdlineState::search_motion_operator` in src/cmdline/mod.rs, **bypassing**
+/// ops::span_from_motion's column-1
 /// exclusive→linewise promotion rule (`:h exclusive`). In vim this shape is a LINEWISE delete: the
 /// register is accounted linewise and `p` puts whole lines.
 /// oracle: on 'aaa\nxyz\n', `1|d/xyz<CR>p` → file "xyz\naaa\n" (the whole aaa line is put below
@@ -154,7 +204,11 @@ fn b6_gj_gk_move_screen_lines_not_buffer_lines() {
 #[test]
 fn b7_search_motion_column1_missing_linewise_promotion() {
     let f = edit("aaa\nxyz\n", 0, 0, &["d", "/", "x", "y", "z", "<CR>", "p"]);
-    assert_eq!(f.text(), "xyz\naaa\n", "vim: d/pat landing at column 1 promotes to linewise, p puts whole lines");
+    assert_eq!(
+        f.text(),
+        "xyz\naaa\n",
+        "vim: d/pat landing at column 1 promotes to linewise, p puts whole lines"
+    );
 }
 
 // ------------------------------------------------ B8 (P2) a bare CR is treated as whitespace
@@ -167,7 +221,11 @@ fn b7_search_motion_column1_missing_linewise_promotion() {
 #[test]
 fn b8_bare_cr_is_punct_for_word_motions() {
     let f = edit("ab\rcd\n", 0, 0, &["w"]);
-    assert_eq!(f.cursor(), 2, "vim: w stops on the bare ^M (punctuation class), does not step over");
+    assert_eq!(
+        f.cursor(),
+        2,
+        "vim: w stops on the bare ^M (punctuation class), does not step over"
+    );
 }
 
 // ------------------------------------------------ B9 (P2) the `go` byte jump is missing and its degradation is dangerous
@@ -181,7 +239,11 @@ fn b8_bare_cr_is_punct_for_word_motions() {
 #[test]
 fn b9_go_byte_motion_unbound_degrades_to_count_open_line() {
     let f = edit("abcdefgh\n", 0, 0, &["5", "g", "o"]);
-    assert_eq!(f.text(), "abcdefgh\n", "vim: go only jumps bytes, never opens lines");
+    assert_eq!(
+        f.text(),
+        "abcdefgh\n",
+        "vim: go only jumps bytes, never opens lines"
+    );
     assert_eq!(f.cursor(), 4, "vim: 5go lands on the 5th byte ('e')");
 }
 
@@ -197,10 +259,18 @@ fn b9_go_byte_motion_unbound_degrades_to_count_open_line() {
 #[test]
 fn b10_z_enter_zdot_zminus_unbound_zdot_repeats_change() {
     let f = edit("hello\n", 0, 0, &["x", "z", "."]);
-    assert_eq!(f.text(), "ello\n", "vim: z. is a scroll command and must never repeat the last change");
+    assert_eq!(
+        f.text(),
+        "ello\n",
+        "vim: z. is a scroll command and must never repeat the last change"
+    );
 
     let f = edit("a\nb\nc\n", 1, 0, &["z", "<CR>"]);
-    assert_eq!(f.line(), 1, "vim: z<CR> only scrolls the view, the cursor does not move");
+    assert_eq!(
+        f.line(),
+        1,
+        "vim: z<CR> only scrolls the view, the cursor does not move"
+    );
 }
 
 // ------------------------------------------------ B11 (P2) `d]]` is an exclusive motion
@@ -215,7 +285,11 @@ fn b10_z_enter_zdot_zminus_unbound_zdot_repeats_change() {
 #[test]
 fn b11_section_forward_operator_is_exclusive() {
     let f = edit("aaa\nbbb\n{\nccc\n", 0, 1, &["d", "]", "]"]);
-    assert_eq!(f.text(), "a\n{\nccc\n", "vim: d]] exclusive rule (a) keeps the line head and the section line");
+    assert_eq!(
+        f.text(),
+        "a\n{\nccc\n",
+        "vim: d]] exclusive rule (a) keeps the line head and the section line"
+    );
 }
 
 // ------------------------------------------------ B12 (P2) `]m`/`]M` do not search the cursor line
@@ -237,14 +311,26 @@ fn b11_section_forward_operator_is_exclusive() {
 #[test]
 fn b12_method_motions_never_search_the_cursor_line() {
     let f = edit("foo x {\nbar\n", 0, 0, &["]", "m"]);
-    assert_eq!(f.cursor(), 6, "vim: ]m hits the method open paren on the cursor line");
+    assert_eq!(
+        f.cursor(),
+        6,
+        "vim: ]m hits the method open paren on the cursor line"
+    );
 
     let f = edit("if (a) {\nx\n} y\n", 0, 0, &["]", "M"]);
-    assert_eq!(f.cursor(), 7, "oracle 1|8: the open paren of an unterminated method");
+    assert_eq!(
+        f.cursor(),
+        7,
+        "oracle 1|8: the open paren of an unterminated method"
+    );
 
     // Pair exists and another paren follows it → land on the pair (oracle 3|1)
     let f = edit("if (a) {\nx\n} y\nz }\n", 0, 0, &["]", "M"]);
-    assert_eq!(f.cursor(), 11, "oracle 3|1: land on the method's closing pair");
+    assert_eq!(
+        f.cursor(),
+        11,
+        "oracle 3|1: land on the method's closing pair"
+    );
 
     // A pure close paren first → land on it (oracle 1|9)
     let f = edit("abc def }\nmore\n", 0, 0, &["]", "M"]);
@@ -262,7 +348,11 @@ fn b12_method_motions_never_search_the_cursor_line() {
 #[test]
 fn b14_method_forward_operator_is_exclusive() {
     let f = edit("foo\nbar {\nbaz\n", 0, 0, &["d", "]", "m"]);
-    assert_eq!(f.text(), "{\nbaz\n", "vim: d]m deletes up to before the open brace, which survives");
+    assert_eq!(
+        f.text(),
+        "{\nbaz\n",
+        "vim: d]m deletes up to before the open brace, which survives"
+    );
 }
 
 // ------------------------------------------------ B13 (P1) the `d}` phantom landing from mid-line joins lines
@@ -279,9 +369,17 @@ fn b14_method_forward_operator_is_exclusive() {
 #[test]
 fn b13_brace_phantom_midline_start_joins_lines() {
     let f = edit("aaa\nbbb\n", 0, 1, &["d", "}"]);
-    assert_eq!(f.text(), "a\n", "vim: the paragraph operator running off buffer end from mid-line keeps the line structure");
+    assert_eq!(
+        f.text(),
+        "a\n",
+        "vim: the paragraph operator running off buffer end from mid-line keeps the line structure"
+    );
 
     let f = edit("aaa\nbbb", 0, 1, &["d", "}"]);
     // Internal-text convention (fixendofline is write-back behavior, see B1's note)
-    assert_eq!(f.text(), "a", "vim: same shape for noeol (line structure kept, no merging)");
+    assert_eq!(
+        f.text(),
+        "a",
+        "vim: same shape for noeol (line structure kept, no merging)"
+    );
 }

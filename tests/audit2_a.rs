@@ -22,8 +22,19 @@ use vimcore::buffer::VimBuffer;
 fn pipe_column_ignores_tabstop() {
     // oracle sampling used ts=8; the engine defaults to ts=4 (deliberate NOTES
     // divergence), so pin it first
-    let f = edit("ab\tc", 0, 0, &[":", "s", "e", "t", " ", "t", "s", "=", "8", "<CR>", "5", "|"]);
-    assert_eq!(f.cursor(), 2, "vim 9.1: 5| stops on the TAB (col 3, 1-based)");
+    let f = edit(
+        "ab\tc",
+        0,
+        0,
+        &[
+            ":", "s", "e", "t", " ", "t", "s", "=", "8", "<CR>", "5", "|",
+        ],
+    );
+    assert_eq!(
+        f.cursor(),
+        2,
+        "vim 9.1: 5| stops on the TAB (col 3, 1-based)"
+    );
 }
 
 // ---------------------------------------------------------------- 2. `d2aw` on an empty line
@@ -55,7 +66,11 @@ fn d2aw_count_stops_at_empty_line() {
 #[test]
 fn daw_after_trailing_ws_eats_next_word_across_empty_line() {
     let f = edit("a   \n\nb\n", 0, 3, &["d", "a", "w"]);
-    assert_eq!(f.text(), "a\nb\n", "vim 9.1: delete only '   \\n', keep the empty line and b");
+    assert_eq!(
+        f.text(),
+        "a\nb\n",
+        "vim 9.1: delete only '   \\n', keep the empty line and b"
+    );
 }
 
 // ------------------------------------ 4. `daw` on a whitespace-only line + empty line + next word
@@ -68,7 +83,11 @@ fn daw_after_trailing_ws_eats_next_word_across_empty_line() {
 #[test]
 fn daw_on_ws_only_line_eats_next_word_across_empty_line() {
     let f = edit("foo\n   \n\nbar\n", 1, 0, &["d", "a", "w"]);
-    assert_eq!(f.text(), "foo\nbar\n", "vim 9.1: delete '   \\n\\n', keep bar");
+    assert_eq!(
+        f.text(),
+        "foo\nbar\n",
+        "vim 9.1: delete '   \\n\\n', keep bar"
+    );
 }
 
 // --------------------------------------- 5. `daw` on whitespace with no next word (toward EOF)
@@ -83,7 +102,11 @@ fn daw_on_ws_only_line_eats_next_word_across_empty_line() {
 #[test]
 fn daw_trailing_ws_without_next_word_is_noop() {
     let f = edit("a   \n", 0, 3, &["d", "a", "w"]);
-    assert_eq!(f.text(), "a   \n", "vim 9.1: daw does nothing when there is no next word");
+    assert_eq!(
+        f.text(),
+        "a   \n",
+        "vim 9.1: daw does nothing when there is no next word"
+    );
 }
 
 /// **Finding 5b (P1)**: the same applies to a whitespace-only **last line** (no
@@ -92,7 +115,11 @@ fn daw_trailing_ws_without_next_word_is_noop() {
 #[test]
 fn daw_ws_only_last_line_without_next_word_is_noop() {
     let f = edit("foo\n   ", 1, 0, &["d", "a", "w"]);
-    assert_eq!(f.text(), "foo\n   ", "vim 9.1: daw does nothing when there is no next word");
+    assert_eq!(
+        f.text(),
+        "foo\n   ",
+        "vim 9.1: daw does nothing when there is no next word"
+    );
 }
 
 // ---------------------------------------------------------------- 6. `cw` and U+3000
@@ -119,7 +146,11 @@ fn cw_keeps_wide_space_vim_ce_semantics() {
 #[test]
 fn tag_object_matches_open_tag_case_insensitively() {
     let f = edit("<P>x</p>\n", 0, 3, &["d", "i", "t"]);
-    assert_eq!(f.text(), "<P></p>\n", "vim 9.1: P/p count as the same name, x deleted");
+    assert_eq!(
+        f.text(),
+        "<P></p>\n",
+        "vim 9.1: P/p count as the same name, x deleted"
+    );
 }
 
 /// **Finding 7b (P1)**: the reverse direction likewise (lowercase open, uppercase
@@ -127,7 +158,11 @@ fn tag_object_matches_open_tag_case_insensitively() {
 #[test]
 fn tag_object_matches_close_tag_case_insensitively() {
     let f = edit("<p>x</P>\n", 0, 3, &["d", "i", "t"]);
-    assert_eq!(f.text(), "<p></P>\n", "vim 9.1: p/P count as the same name, x deleted");
+    assert_eq!(
+        f.text(),
+        "<p></P>\n",
+        "vim 9.1: p/P count as the same name, x deleted"
+    );
 }
 
 // ---------------------------------------------------------------- 8. section motions
@@ -140,9 +175,17 @@ fn tag_object_matches_close_tag_case_insensitively() {
 #[test]
 fn section_motions_brace_column_unbound() {
     let f = edit("foo\n{\nbar\n}\nbaz\n", 0, 0, &["]", "]"]);
-    assert_eq!(f.line(), 1, "vim 9.1: ]] lands on the line with an opening brace in column 1");
+    assert_eq!(
+        f.line(),
+        1,
+        "vim 9.1: ]] lands on the line with an opening brace in column 1"
+    );
     let f = edit("foo\n{\nbar\n}\nbaz\n", 4, 0, &["[", "["]);
-    assert_eq!(f.line(), 1, "vim 9.1: [[ lands on the line with an opening brace in column 1");
+    assert_eq!(
+        f.line(),
+        1,
+        "vim 9.1: [[ lands on the line with an opening brace in column 1"
+    );
 }
 
 // ------------------------------------------- 9. `d2aw` count chain breaks at the line break
@@ -156,7 +199,11 @@ fn section_motions_brace_column_unbound() {
 #[test]
 fn d2aw_count_stops_at_line_break() {
     let f = edit("ab cd\nef gh\n", 0, 2, &["d", "2", "a", "w"]);
-    assert_eq!(f.buf.line_count(), 1, "vim 9.1: the two lines merge into one line abgh");
+    assert_eq!(
+        f.buf.line_count(),
+        1,
+        "vim 9.1: the two lines merge into one line abgh"
+    );
     assert_eq!(f.buf.line_content(0), "abgh");
 }
 
@@ -184,7 +231,11 @@ fn c2w_across_empty_line_reaches_last_word() {
     let mut f = edit("ab \n\ncd\n", 0, 1, &["2", "c", "w"]);
     f.type_text("X");
     f.feed(["<Esc>"]);
-    assert_eq!(f.buf.line_count(), 1, "vim 9.1: the change swallows the empty line and cd");
+    assert_eq!(
+        f.buf.line_count(),
+        1,
+        "vim 9.1: the change swallows the empty line and cd"
+    );
     assert_eq!(f.buf.line_content(0), "aX");
 }
 
@@ -198,8 +249,15 @@ fn c2w_across_empty_line_reaches_last_word() {
 #[test]
 fn j_preserves_virtcol_with_tabstop() {
     // Same as above: pin the oracle's ts=8 premise first
-    let f = edit("a\tb\n0123456789x\n", 0, 2, &[
-        ":", "s", "e", "t", " ", "t", "s", "=", "8", "<CR>", "j",
-    ]);
-    assert_eq!(f.cursor(), 12, "vim 9.1: j keeps virtcol 9 → column 9, the '8'");
+    let f = edit(
+        "a\tb\n0123456789x\n",
+        0,
+        2,
+        &[":", "s", "e", "t", " ", "t", "s", "=", "8", "<CR>", "j"],
+    );
+    assert_eq!(
+        f.cursor(),
+        12,
+        "vim 9.1: j keeps virtcol 9 → column 9, the '8'"
+    );
 }

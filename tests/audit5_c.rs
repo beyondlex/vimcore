@@ -94,7 +94,13 @@ fn regone_named_delete_via_percent_writes_register_one() {
     let mut f = Fixture::new("(12)3\n");
     f.feed(["\"", "a", "d", "%"]);
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('1').cloned().map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('1')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("(12)".to_owned()),
         "vim 9.1: \"ad% writes both \"a and the numbered ring \"1 (use_reg_one)"
     );
@@ -115,12 +121,24 @@ fn regone_unnamed_delete_via_percent_writes_both_one_and_small() {
     let mut f = Fixture::new("(12)3\n");
     f.feed(["d", "%"]);
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('1').cloned().map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('1')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("(12)".to_owned()),
         "vim 9.1: d% writes the numbered ring \"1"
     );
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('-').cloned().map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('-')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("(12)".to_owned()),
         "vim 9.1: d% also writes the small-delete register \"- (both the shift \
          block and the small-delete block fire)"
@@ -137,14 +155,30 @@ fn regone_search_delete_writes_register_one() {
     let mut f = Fixture::new("abc abc\n");
     f.feed(["0", "d", "/"]);
     f.feed(["a", "b", "c", "<CR>"]);
-    assert_eq!(f.text(), "abc\n", "shape self-check: d/pat deletes up to the match");
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('1').cloned().map(|r| r.text.clone()),
+        f.text(),
+        "abc\n",
+        "shape self-check: d/pat deletes up to the match"
+    );
+    assert_eq!(
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('1')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("abc ".to_owned()),
         "vim 9.1: d/pat writes \"1 via use_reg_one"
     );
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('-').cloned().map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('-')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("abc ".to_owned()),
         "vim 9.1: d/pat also writes \"-"
     );
@@ -162,14 +196,30 @@ fn regone_search_delete_writes_register_one() {
 fn regone_brace_delete_writes_register_one() {
     let mut f = Fixture::at("one two\n\nzzz\n", 0, 4);
     f.feed(["d", "}"]);
-    assert_eq!(f.text(), "one \n\nzzz\n", "shape self-check: d}} only deletes to the paragraph end");
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('1').cloned().map(|r| r.text.clone()),
+        f.text(),
+        "one \n\nzzz\n",
+        "shape self-check: d}} only deletes to the paragraph end"
+    );
+    assert_eq!(
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('1')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("two".to_owned()),
         "vim 9.1: single-line d}} writes \"1 via use_reg_one"
     );
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('-').cloned().map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('-')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("two".to_owned()),
         "vim 9.1: single-line d}} also writes \"-"
     );
@@ -257,7 +307,10 @@ fn insert_session_sets_change_marks() {
     f.feed(["<Esc>"]);
     let bells_before = f.host.bells;
     f.feed(["`", "["]);
-    assert_eq!(f.host.bells, bells_before, "`` `[ `` must not ring (mark is set)");
+    assert_eq!(
+        f.host.bells, bells_before,
+        "`` `[ `` must not ring (mark is set)"
+    );
     assert_eq!(
         f.cursor(),
         2,
@@ -268,8 +321,12 @@ fn insert_session_sets_change_marks() {
     // the mark itself (byte 5 = one past ins_esc's b_op_end value); nv_brackets
     // has no dec at all — the draft's "clamps back to
     // 'Z'" was an inference from the `:h ']
-        // wording, oracle getpos(".") = [0,1,6,0].
-    assert_eq!(f.cursor(), 5, "oracle [0,1,6,0]: `] lands on the mark itself (byte 5)");
+    // wording, oracle getpos(".") = [0,1,6,0].
+    assert_eq!(
+        f.cursor(),
+        5,
+        "oracle [0,1,6,0]: `] lands on the mark itself (byte 5)"
+    );
 }
 
 // ---------------------------------------------------------------- C-8 (P2)
@@ -324,7 +381,13 @@ fn multiline_charwise_put_cursor_lands_on_first_char() {
     let mut f = Fixture::new("b\nc\nhello\n");
     f.feed(["g", "g", "v", "j", "y"]); // charwise 'b\nc'
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('"').cloned().map(|r| (r.text.clone(), r.kind)),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('"')
+            .cloned()
+            .map(|r| (r.text.clone(), r.kind)),
         Some(("b\nc".to_owned(), RegisterKind::Charwise)),
         "shape self-check: a cross-line visual yank yields a charwise multiline register"
     );
@@ -428,9 +491,19 @@ fn visual_capital_p_keeps_the_put_register() {
     let mut f = Fixture::new("abc def\n");
     f.feed(["w", "v", "e", "y"]); // unnamed = 'def'
     f.feed(["0", "v", "i", "w", "P"]); // paste 'def' over 'abc'
-    assert_eq!(f.text(), "def def\n", "shape self-check: P pastes the yanked 'def'");
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('"').cloned().map(|r| r.text.clone()),
+        f.text(),
+        "def def\n",
+        "shape self-check: P pastes the yanked 'def'"
+    );
+    assert_eq!(
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('"')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("def".to_owned()),
         "vim 9.1: visual P does not swap — unnamed keeps the paste source"
     );
@@ -466,7 +539,13 @@ fn block_visual_capital_p_keeps_registers() {
         "shape self-check: block P pastes 'XY' over two rows (the first line, outside the block, stays as-is)"
     );
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('"').cloned().map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('"')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("XY".to_owned()),
         "vim 9.1: blockwise visual P does not swap — unnamed keeps the paste source"
     );
@@ -496,7 +575,11 @@ fn redo_is_invalidated_by_a_new_change() {
     f.feed(["u"]);
     assert_eq!(f.text(), "one\n", "shape self-check: u returns to 'one'");
     f.feed(["0", "x"]);
-    assert_eq!(f.text(), "ne\n", "shape self-check: the new change gives 'ne'");
+    assert_eq!(
+        f.text(),
+        "ne\n",
+        "shape self-check: the new change gives 'ne'"
+    );
     let bells_before = f.host.bells;
     f.feed_raw(Key::ctrl_char('r')); // <C-r>
     assert_eq!(
@@ -531,7 +614,11 @@ fn change_marks_end_tracks_the_inserted_text() {
     f.feed(["`", "]"]);
     // assertion corrected (same re-verification as C-7): `] lands on the mark
     // itself at byte 3 (one past 'Z'); no backward clamp
-    assert_eq!(f.cursor(), 3, "oracle: `] lands on the ']' mark itself (byte 3)");
+    assert_eq!(
+        f.cursor(),
+        3,
+        "oracle: `] lands on the ']' mark itself (byte 3)"
+    );
 }
 
 // ---------------------------------------------------------------- C-17 (P2)
@@ -548,16 +635,23 @@ fn open_line_insert_sets_change_marks() {
     f.type_text("aaaa");
     f.feed(["<Esc>"]);
     f.feed(["`", "["]);
-    assert_eq!(f.cursor(), 2, "vim 9.1: after o, '[ = the new line's start ((2,1) = byte 2)");
+    assert_eq!(
+        f.cursor(),
+        2,
+        "vim 9.1: after o, '[ = the new line's start ((2,1) = byte 2)"
+    );
     let bells_before = f.host.bells;
     f.feed(["`", "]"]);
     assert_eq!(
-        f.host.bells,
-        bells_before,
+        f.host.bells, bells_before,
         "vim 9.1: ']=(2,5) is set (the engine's unset mark would ring)"
     );
     // '] byte 6 = one past the line end; the jump clamps back to the last char 'a' (byte 5)
-    assert_eq!(f.cursor(), 5, "vim 9.1: `] clamps back to the last inserted char 'a'");
+    assert_eq!(
+        f.cursor(),
+        5,
+        "vim 9.1: `] clamps back to the last inserted char 'a'"
+    );
 }
 
 // ---------------------------------------------------------------- C-18 (P2)
@@ -577,7 +671,11 @@ fn expression_register_empty_prompt_reuses_last_expression() {
     f.type_text("6*7");
     f.feed(["<CR>"]);
     f.feed(["p"]);
-    assert_eq!(f.text(), "z42z\n", "shape self-check: the first evaluation pastes '42'");
+    assert_eq!(
+        f.text(),
+        "z42z\n",
+        "shape self-check: the first evaluation pastes '42'"
+    );
     f.feed(["\"", "="]);
     f.type_text(""); // empty input = reuse the previous expression
     f.feed(["<CR>"]);
@@ -612,9 +710,14 @@ fn undo_restores_the_visual_selection_for_gv() {
     // draft's 'abcd' was a typo (report text did not match the writefile
     // output). The engine agrees; this probe turns into a regression pin.
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('"').cloned().map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('"')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("abc".to_owned()),
         "oracle 'abc': after dd+u, gv reselects the original span on the restored text"
     );
 }
-

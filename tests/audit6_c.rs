@@ -94,7 +94,13 @@ fn ring_shift_clears_recorded_numbered_registers() {
     let mut f = Fixture::new("hello\nworld\n");
     f.feed(["q", "2", "x", "q"]); // "2 = 'x' (recording also executes)
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('2').cloned().map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('2')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("x".to_owned()),
         "shape self-check: q2 lands in the numbered register"
     );
@@ -436,7 +442,11 @@ fn falsified_colon_register_holds_range_without_colon() {
     let mut f = Fixture::new("a\nb\nc\n");
     f.feed([":", "1", ",", "2", "d", "<CR>"]);
     f.feed(["\"", ":", "p"]);
-    assert_eq!(f.text(), "c1,2d\n", "vim 9.1: \": = '1,2d' (no colon, with the range)");
+    assert_eq!(
+        f.text(),
+        "c1,2d\n",
+        "vim 9.1: \": = '1,2d' (no colon, with the range)"
+    );
 }
 
 // Falsified-2: `c`'s small delete also writes `"-` (same path in op_delete).
@@ -447,7 +457,13 @@ fn falsified_change_writes_small_delete_register() {
     f.type_text("X");
     f.feed(["<Esc>"]);
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('-').cloned().map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('-')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("ab".to_owned()),
         "vim 9.1: cw's deleted text goes into \"- (cw does not include trailing whitespace)"
     );
@@ -459,7 +475,13 @@ fn falsified_consecutive_small_deletes_overwrite_dash() {
     let mut f = Fixture::new("aa bb cc\n");
     f.feed(["d", "w", "d", "w"]);
     assert_eq!(
-        f.vim.registers.lock().unwrap().get('-').cloned().map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('-')
+            .cloned()
+            .map(|r| r.text.clone()),
         Some("bb ".to_owned()),
         "vim 9.1: the second dw overwrites \"- (not concatenated)"
     );
@@ -503,7 +525,11 @@ fn falsified_search_register_holds_pattern() {
     let mut f = Fixture::new("foo\n");
     f.feed(["/", "f", "o", "o", "<CR>"]);
     f.feed(["\"", "/", "p"]);
-    assert_eq!(f.text(), "ffoooo\n", "vim 9.1: \"/ = 'foo', p pastes it out");
+    assert_eq!(
+        f.text(),
+        "ffoooo\n",
+        "vim 9.1: \"/ = 'foo', p pastes it out"
+    );
 }
 
 // Falsified-7: `p` does not change the register (unnamed keeps its source content).
@@ -514,7 +540,12 @@ fn falsified_put_leaves_register_untouched() {
     f.feed(["w", "p"]);
     f.feed(["p"]);
     assert_eq!(
-        f.vim.registers.lock().unwrap().get(UNNAMED).map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get(UNNAMED)
+            .map(|r| r.text.clone()),
         Some("xy".to_owned()),
         "vim 9.1: pasting does not write the register"
     );

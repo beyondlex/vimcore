@@ -51,7 +51,9 @@ use common::{edit, Fixture};
 
 fn unnamed(f: &Fixture) -> String {
     f.vim
-        .registers.lock().unwrap()
+        .registers
+        .lock()
+        .unwrap()
         .get('"')
         .map(|r| r.text.clone())
         .unwrap_or_default()
@@ -88,7 +90,12 @@ fn b2_backward_word_motions_at_buffer_start_must_bell() {
             "vim: {:?} at buffer start rings the bell (PTY measured 1 BEL)",
             keys
         );
-        assert_eq!(f.cursor(), 0, "vim: {:?} at buffer start does not move", keys);
+        assert_eq!(
+            f.cursor(),
+            0,
+            "vim: {:?} at buffer start does not move",
+            keys
+        );
     }
 }
 
@@ -103,11 +110,19 @@ fn b2_backward_word_motions_at_buffer_start_must_bell() {
 fn b3_y2b_exclusive_rule_on_empty_previous_line() {
     let mut f = Fixture::new("one two\n\nfoo bar\n");
     f.feed(["3", "G", "y", "2", "b"]);
-    assert_eq!(unnamed(&f), "two\n", "vim: y2b across an empty line yanks two+newline (oracle)");
+    assert_eq!(
+        unnamed(&f),
+        "two\n",
+        "vim: y2b across an empty line yanks two+newline (oracle)"
+    );
     // The same-family non-empty-line shape (falsified, pinned against regression): b stops at the whitespace line's start
     let mut f = Fixture::new("one two\n  \nfoo bar\n");
     f.feed(["3", "G", "y", "b"]);
-    assert_eq!(unnamed(&f), "two\n  ", "vim: b stops at the start of a non-blank whitespace line");
+    assert_eq!(
+        unnamed(&f),
+        "two\n  ",
+        "vim: b stops at the start of a non-blank whitespace line"
+    );
 }
 
 // ---------------------------------------------------------------- B-4 (P1)
@@ -120,12 +135,24 @@ fn b3_y2b_exclusive_rule_on_empty_previous_line() {
 #[test]
 fn b4_block_object_searches_forward_when_cursor_before_block() {
     let f = edit("foo (bar (baz (quux)))\n", 0, 0, &["0", "d", "i", ")"]);
-    assert_eq!(f.text(), "foo ()\n", "vim: 0di) searches forward for the block (oracle q_di)");
+    assert_eq!(
+        f.text(),
+        "foo ()\n",
+        "vim: 0di) searches forward for the block (oracle q_di)"
+    );
     let mut f = Fixture::new("foo (bar (baz (quux)))\n");
     f.feed(["0", "2", "d", "i", ")"]);
-    assert_eq!(f.text(), "foo (bar ())\n", "vim: 02di) descends to the second level (testdir)");
+    assert_eq!(
+        f.text(),
+        "foo (bar ())\n",
+        "vim: 02di) descends to the second level (testdir)"
+    );
     let f = edit("foo (bar (baz) (quux))\n", 0, 0, &["0", "d", "i", ")"]);
-    assert_eq!(f.text(), "foo ()\n", "vim: 0di) takes the first unmatched pair (oracle q_di2)");
+    assert_eq!(
+        f.text(),
+        "foo ()\n",
+        "vim: 0di) takes the first unmatched pair (oracle q_di2)"
+    );
     let f = edit("foo (bar (baz) (quux))\n", 0, 0, &["0", "3", "d", "i", ")"]);
     assert_eq!(
         f.text(),
@@ -142,10 +169,18 @@ fn b4_block_object_searches_forward_when_cursor_before_block() {
 fn b5_yank_block_object_forward() {
     let mut f = Fixture::new("foo (bar (baz (quux)))\n");
     f.feed(["0", "y", "i", ")"]);
-    assert_eq!(unnamed(&f), "bar (baz (quux))", "vim: 0yi) forward (testdir)");
+    assert_eq!(
+        unnamed(&f),
+        "bar (baz (quux))",
+        "vim: 0yi) forward (testdir)"
+    );
     let mut f = Fixture::new("foo (bar (baz (quux)))\n");
     f.feed(["0", "3", "y", "i", ")"]);
-    assert_eq!(unnamed(&f), "quux", "vim: 03yi) descends to the third level (testdir)");
+    assert_eq!(
+        unnamed(&f),
+        "quux",
+        "vim: 03yi) descends to the third level (testdir)"
+    );
 }
 
 // ---------------------------------------------------------------- B-6 (P2)
@@ -159,7 +194,11 @@ fn b6_cib_on_empty_parens_after_cursor() {
     f.feed(["0", "c", "i", "b"]);
     f.type_text("text");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "text(text)\n", "vim: cib on an empty () searches forward and inserts in the middle");
+    assert_eq!(
+        f.text(),
+        "text(text)\n",
+        "vim: cib on an empty () searches forward and inserts in the middle"
+    );
 }
 
 // ---------------------------------------------------------------- B-7 (P2)
@@ -185,10 +224,18 @@ fn b7_angle_block_object_forward() {
 fn b8_aquote_whitespace_asymmetry() {
     let mut f = Fixture::new("some    'special'    string\n");
     f.feed(["y", "a", "'"]);
-    assert_eq!(unnamed(&f), "'special'    ", "vim: trailing whitespace preferred (oracle q_aq)");
+    assert_eq!(
+        unnamed(&f),
+        "'special'    ",
+        "vim: trailing whitespace preferred (oracle q_aq)"
+    );
     let mut f = Fixture::new("some    'special'string\n");
     f.feed(["y", "a", "'"]);
-    assert_eq!(unnamed(&f), "    'special'", "vim: no trailing → take leading (testdir)");
+    assert_eq!(
+        unnamed(&f),
+        "    'special'",
+        "vim: no trailing → take leading (testdir)"
+    );
 }
 
 // ---------------------------------------------------------------- B-9 (P2)
@@ -200,7 +247,11 @@ fn b8_aquote_whitespace_asymmetry() {
 #[test]
 fn b9_operator_pending_v_toggles_motion_kind() {
     let f = edit("one two three four\n", 0, 4, &["d", "v", "g", "o"]);
-    assert_eq!(f.text(), "wo three four\n", "vim: dvgo deletes including the cursor character (oracle t5)");
+    assert_eq!(
+        f.text(),
+        "wo three four\n",
+        "vim: dvgo deletes including the cursor character (oracle t5)"
+    );
 }
 
 // ---------------------------------------------------------------- B-10 (P2)
@@ -214,13 +265,25 @@ fn b9_operator_pending_v_toggles_motion_kind() {
 fn b10_sentence_inner_count_includes_joining_whitespace() {
     let mut f = Fixture::new("A sentence.  A sentence?  A sentence!\n");
     f.feed(["2", "y", "i", "s"]);
-    assert_eq!(unnamed(&f), "A sentence.  ", "vim: 2yis (oracle q_2yis/testdir)");
+    assert_eq!(
+        unnamed(&f),
+        "A sentence.  ",
+        "vim: 2yis (oracle q_2yis/testdir)"
+    );
     let mut f = Fixture::new("A sentence.  A sentence?  A sentence!\n");
     f.feed(["3", "y", "i", "s"]);
-    assert_eq!(unnamed(&f), "A sentence.  A sentence?", "vim: 3yis (testdir)");
+    assert_eq!(
+        unnamed(&f),
+        "A sentence.  A sentence?",
+        "vim: 3yis (testdir)"
+    );
     let mut f = Fixture::new("A sentence.  A sentence?  A sentence!\n");
     f.feed(["2", "y", "a", "s"]);
-    assert_eq!(unnamed(&f), "A sentence.  A sentence?  ", "vim: 2yas (testdir)");
+    assert_eq!(
+        unnamed(&f),
+        "A sentence.  A sentence?  ",
+        "vim: 2yas (testdir)"
+    );
 }
 
 // ---------------------------------------------------------------- B-11 (P2)
@@ -246,12 +309,51 @@ fn b11_das_on_inter_sentence_whitespace_targets_next_sentence() {
 // whitespace preserved. The engine deleted the line-end whitespace too.
 // oracle: printf '  ab  cd  \n'; `dg_` + getline/getpos →
 //   line = "    " (2 leading + 2 trailing spaces), cursor col 3 (oracle r4).
+//
+// Round-4 retest (2026-12 pass #4): the leading blanks surviving is NOT an operator rule. The
+// cursor is what moves — vim lands it on the first non-blank after loading a file
+// (src/fileio.c: `beginline(BL_WHITE | BL_FIX)` after a read), so `dg_` really runs from col 3
+// and deletes "ab  cd". The engine had emulated that as a start trim inside span_from_motion,
+// which then mispredicted every operator started from an explicit col 1 (see
+// b12b below; oracle PTY + `-c normal!` agree). Pinned at the cursor, which is where it belongs.
 #[test]
 fn b12_dgunderscore_keeps_trailing_whitespace() {
-    let mut f = Fixture::new("  ab  cd  \n");
+    let mut f = Fixture::at("  ab  cd  \n", 0, 2);
     f.feed(["d", "g", "_"]);
-    assert_eq!(f.text(), "    \n", "vim: dg_ keeps line-end whitespace (oracle r4)");
+    assert_eq!(
+        f.text(),
+        "    \n",
+        "vim: dg_ keeps line-end whitespace (oracle r4)"
+    );
     assert_eq!(f.cursor(), 2, "vim: after dg_ cursor at col 3");
+}
+
+// ---------------------------------------------------------------- B-12b (P2, round-4)
+// Same `dg_`, same buffer, but started from column 1 (which vim only reaches after a `0`/`|`
+// motion, never on load): the span is the cursor..last-non-blank, so the leading blanks are
+// inside it and go. The old start-trim kept them.
+// oracle: '  ab  cd  \n'; `0dg_` → b"  \n"; '  abcd\n'; `0d$` → b"\n"; `0d4l` → b"cd\n".
+#[test]
+fn b12b_inclusive_from_column_one_deletes_the_leading_blanks() {
+    let mut f = Fixture::new("  ab  cd  \n");
+    f.feed(["0", "d", "g", "_"]);
+    assert_eq!(
+        f.text(),
+        "  \n",
+        "vim: 0dg_ from col 1 takes the leading blanks too"
+    );
+
+    let mut g = Fixture::new("  abcd\n");
+    g.feed(["0", "d", "$"]);
+    assert_eq!(
+        g.text(),
+        "\n",
+        "vim: 0d$ empties the line (no indent exemption)"
+    );
+
+    let mut h = Fixture::new("  abcd\n");
+    h.feed(["0", "d", "4", "l"]);
+    assert_eq!(h.text(), "cd\n", "vim: 0d4l from col 1 deletes \"  ab\"");
 }
 
 // ---------------------------------------------------------------- B-13 (P3)
@@ -263,7 +365,10 @@ fn b12_dgunderscore_keeps_trailing_whitespace() {
 fn b13_yap_count_beyond_paragraphs_must_bell() {
     let mut f = Fixture::new("\n\n\nFirst line.\nSecond line.\n");
     f.feed(["2", "G", "3", "y", "a", "p"]);
-    assert!(f.host.bells > 0, "vim: 3yap with no third paragraph rings (PTY measured 1 BEL)");
+    assert!(
+        f.host.bells > 0,
+        "vim: 3yap with no third paragraph rings (PTY measured 1 BEL)"
+    );
 }
 
 // ---------------------------------------------------------------- B-14 (P1)
@@ -277,10 +382,18 @@ fn b13_yap_count_beyond_paragraphs_must_bell() {
 fn b14_tag_object_skips_quoted_gt_in_attributes() {
     let mut f = Fixture::new("<div attr=\"attr >> foo >> bar \">Hello</div>\n");
     f.feed(["f", "H", "y", "i", "t"]);
-    assert_eq!(unnamed(&f), "Hello", "vim: yit skips the >> inside attributes (oracle t3)");
+    assert_eq!(
+        unnamed(&f),
+        "Hello",
+        "vim: yit skips the >> inside attributes (oracle t3)"
+    );
     let mut f = Fixture::new("<div attr='attr >> foo >> bar '>Hello 123</div>\n");
     f.feed(["f", "H", "y", "i", "t"]);
-    assert_eq!(unnamed(&f), "Hello 123", "vim: same for single-quoted attributes (testdir)");
+    assert_eq!(
+        unnamed(&f),
+        "Hello 123",
+        "vim: same for single-quoted attributes (testdir)"
+    );
 }
 
 // ---------------------------------------------------------------- B-15 (P2)
@@ -293,10 +406,18 @@ fn b14_tag_object_skips_quoted_gt_in_attributes() {
 fn b15_multiline_inner_block_keeps_newlines() {
     let mut f = Fixture::new(" \n[\none [two]\nthre\n]\n");
     f.feed(["3", "G", "0", "d", "i", "["]);
-    assert_eq!(f.text(), " \n[\n]\n", "vim: di[ across lines keeps the newlines (oracle u2/testdir)");
+    assert_eq!(
+        f.text(),
+        " \n[\n]\n",
+        "vim: di[ across lines keeps the newlines (oracle u2/testdir)"
+    );
     let mut f = Fixture::new("x = (\n    one,\n    two,\n)\n");
     f.feed(["d", "i", "("]);
-    assert_eq!(f.text(), "x = (\n)\n", "vim: di( deletes the indented content whole-line (oracle u3)");
+    assert_eq!(
+        f.text(),
+        "x = (\n)\n",
+        "vim: di( deletes the indented content whole-line (oracle u3)"
+    );
 }
 
 // ---------------------------------------------------------------- B-16 (P3)
@@ -307,7 +428,10 @@ fn b15_multiline_inner_block_keeps_newlines() {
 fn b16_y3aw_beyond_last_word_must_bell() {
     let mut f = Fixture::new("one a\n");
     f.feed(["y", "3", "a", "w"]);
-    assert!(f.host.bells > 0, "vim: y3aw with too few words rings (PTY measured 1 BEL)");
+    assert!(
+        f.host.bells > 0,
+        "vim: y3aw with too few words rings (PTY measured 1 BEL)"
+    );
 }
 
 // ---------------------------------------------------------------- B-17 (on the books → #[ignore])
@@ -328,7 +452,11 @@ fn b17_d2at_testdir_sequence() {
     f.feed([
         "1", "g", "g", "0", "d", "a", "<", "1", "p", "j", "d", "2", "a", "t",
     ]);
-    assert_eq!(f.text(), " \n", "vim: testdir d2at sequence leaves [' '] (oracle w1)");
+    assert_eq!(
+        f.text(),
+        " \n",
+        "vim: testdir d2at sequence leaves [' '] (oracle w1)"
+    );
 }
 
 // ---------------------------------------------------------------- B-18 (P2)
@@ -342,7 +470,11 @@ fn b18_counted_cc_beyond_last_line_fails() {
     f.feed(["G", "3", "c", "c"]);
     f.type_text("X");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "a\nb\n", "vim: 3cc on the last line fails entirely (oracle x4)");
+    assert_eq!(
+        f.text(),
+        "a\nb\n",
+        "vim: 3cc on the last line fails entirely (oracle x4)"
+    );
 }
 
 // ---------------------------------------------------------------- B-19 (P2)
@@ -373,5 +505,9 @@ fn b19_dap_on_leading_empty_line() {
 #[test]
 fn b20_db_upward_keeps_line_break() {
     let f = edit("one two\nfoo\n", 1, 0, &["d", "b"]);
-    assert_eq!(f.text(), "one \nfoo\n", "vim: db upward deletes to the previous line's end without merging lines (oracle v10)");
+    assert_eq!(
+        f.text(),
+        "one \nfoo\n",
+        "vim: db upward deletes to the previous line's end without merging lines (oracle v10)"
+    );
 }

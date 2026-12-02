@@ -9,8 +9,8 @@
 //! - undo/interaction channel (typeahead does not wait for keys; undo-block merging is a channel
 //!   artifact): a real PTY driven by expect delivering keys one by one at 0.35s (/tmp/ora/pty3.exp).
 //!
-//! Scope: src/registers.rs, the macro/`.`/undo sections of src/state.rs, src/insert_mode.rs, the
-//! register funnel of src/ops.rs, the `@:`/`:undo` surface of src/cmdline.rs.
+//! Scope: src/registers.rs, the macro/`.`/undo sections of src/state/mod.rs, src/insert_mode.rs, the
+//! register funnel of src/ops.rs, the `@:`/`:undo` surface of src/cmdline/mod.rs.
 //!
 //! Suspicions already falsified (oracle vs engine agree; skip next round):
 //! - repeated small deletes going into "1 (the classic 1P-dot idiom): falsified by oracle B — after
@@ -62,7 +62,11 @@ fn dot_count_replaces_recorded_count_not_multiplies() {
     f.feed(["3", "x"]);
     assert_eq!(f.text(), "def\n");
     f.feed(["2", "."]);
-    assert_eq!(f.text(), "f\n", "vim 9.1: 2. replays x with count taken as 2, not 3x×2");
+    assert_eq!(
+        f.text(),
+        "f\n",
+        "vim 9.1: 2. replays x with count taken as 2, not 3x×2"
+    );
 }
 
 /// **Finding 1b (P2)**: the counted-insert variant of the same root cause. After `3iab<Esc>`, `2.`:
@@ -102,7 +106,11 @@ fn dot_after_counted_insert_replays_session_with_new_count() {
 fn macro_error_aborts_remaining_keys_and_rounds() {
     let mut f = Fixture::at("xa\nab\n", 0, 0);
     f.feed(["q", "a", "f", "x", "D", "q"]);
-    assert_eq!(f.text(), "\nab\n", "the recording round itself executes successfully on the first line");
+    assert_eq!(
+        f.text(),
+        "\nab\n",
+        "the recording round itself executes successfully on the first line"
+    );
     f.feed(["j", "2", "@", "a"]);
     assert_eq!(
         f.text(),
@@ -139,7 +147,11 @@ fn at_colon_honors_count() {
 fn yank_into_register_overwrites_recorded_macro() {
     let mut f = Fixture::at("ZZ\nYY\n", 0, 0);
     f.feed(["q", "a", "x", "q"]);
-    assert_eq!(f.text(), "Z\nYY\n", "recording also executes: x deletes the first Z");
+    assert_eq!(
+        f.text(),
+        "Z\nYY\n",
+        "recording also executes: x deletes the first Z"
+    );
     f.feed(["j", "\"", "a", "y", "y"]);
     f.feed(["@", "a"]);
     assert_eq!(
@@ -256,7 +268,10 @@ fn ex_single_letter_u_abbreviation_undoes() {
 fn counted_insert_ctrl_t_shifts_repeat_every_round() {
     let mut f = Fixture::at("ab\n", 0, 0);
     // oracle environment (vim -Nu NONE): noet + ts=8 + sw=8
-    f.feed([":", "s", "e", "t", " ", "n", "o", "e", "t", " ", "t", "s", "=", "8", " ", "s", "w", "=", "8", "<CR>"]);
+    f.feed([
+        ":", "s", "e", "t", " ", "n", "o", "e", "t", " ", "t", "s", "=", "8", " ", "s", "w", "=",
+        "8", "<CR>",
+    ]);
     f.feed(["3", "i"]);
     f.feed_raw(Key::ctrl_char('t'));
     f.type_text("x");
@@ -294,7 +309,11 @@ fn yank_does_not_overwrite_the_dot_record() {
     f.feed(["x"]);
     f.feed(["\"", "a", "y", "y"]);
     f.feed(["."]);
-    assert_eq!(f.text(), "cdef\n", "vim 9.1: yank does not enter redo, . replays x");
+    assert_eq!(
+        f.text(),
+        "cdef\n",
+        "vim 9.1: yank does not enter redo, . replays x"
+    );
 }
 
 /// **Re-check 10 (expected to agree)**: two consecutive small deletes both go only into `"-` and do
@@ -307,10 +326,18 @@ fn repeated_small_deletes_stay_out_of_the_numbered_ring() {
     f.feed(["x", "."]);
     assert_eq!(f.text(), "cdef\n");
     f.feed(["\"", "-", "p"]);
-    assert_eq!(f.text(), "cbdef\n", "vim 9.1: \"- pastes the second small delete 'b'");
+    assert_eq!(
+        f.text(),
+        "cbdef\n",
+        "vim 9.1: \"- pastes the second small delete 'b'"
+    );
     let mut g = Fixture::at("abcdef\n", 0, 0);
     g.feed(["x", ".", "\"", "1", "P"]);
-    assert_eq!(g.text(), "cdef\n", "vim 9.1: small deletes do not go into \"1, so \"1P has nothing to paste");
+    assert_eq!(
+        g.text(),
+        "cdef\n",
+        "vim 9.1: small deletes do not go into \"1, so \"1P has nothing to paste"
+    );
 }
 
 // ------------------------------------------------ undo cursor (oracle Y1 / Z22)

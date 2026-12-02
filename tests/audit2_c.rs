@@ -6,7 +6,8 @@
 //! oracle evidence is written in each test comment (`printf '%b' … > keys; vim -Nu NONE -N -i NONE -n
 //! -s keys buf`; buffer content sampled with `:call writefile([getline(1)…])`).
 //!
-//! Scope: src/insert_mode.rs plus the macro / `.` / count-insert parts of state.rs.
+//! Scope: src/insert_mode.rs plus the macro / `.` / count-insert parts of
+//! src/state/mod.rs.
 
 mod common;
 
@@ -28,12 +29,19 @@ fn ctrl_t_inserts_shiftwidth_indent() {
     let mut f = Fixture::at("abc\n", 0, 0);
     // oracle environment (vim -Nu NONE): noet + sw=8 + ts=8. The engine default et+sw=4 is a
     // deliberate modern-editor set that differs from vim's defaults, so the probe must align first.
-    f.feed([":", "s", "e", "t", " ", "n", "o", "e", "t", " ", "t", "s", "=", "8", " ", "s", "w", "=", "8", "<CR>"]);
+    f.feed([
+        ":", "s", "e", "t", " ", "n", "o", "e", "t", " ", "t", "s", "=", "8", " ", "s", "w", "=",
+        "8", "<CR>",
+    ]);
     f.feed(["i"]);
     f.type_text("ab");
     f.feed_raw(Key::ctrl_char('t'));
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "\tababc\n", "vim 9.1: i<C-t> inserts one shiftwidth at the line start");
+    assert_eq!(
+        f.text(),
+        "\tababc\n",
+        "vim 9.1: i<C-t> inserts one shiftwidth at the line start"
+    );
 }
 
 /// **Finding 2 (P2)**: insert `<C-d>` (delete one indent) is likewise unbound. vim 9.1 deletes one
@@ -44,7 +52,10 @@ fn ctrl_t_inserts_shiftwidth_indent() {
 #[test]
 fn ctrl_d_removes_shiftwidth_indent() {
     // same as ctrl_t: oracle environment noet + sw=8 (engine default is et+sw=4)
-    let keys = [":", "s", "e", "t", " ", "n", "o", "e", "t", " ", "t", "s", "=", "8", " ", "s", "w", "=", "8", "<CR>"];
+    let keys = [
+        ":", "s", "e", "t", " ", "n", "o", "e", "t", " ", "t", "s", "=", "8", " ", "s", "w", "=",
+        "8", "<CR>",
+    ];
     let mut f = Fixture::at("        abc\n", 0, 0);
     f.feed(keys);
     f.feed(["i"]);
@@ -59,7 +70,11 @@ fn ctrl_d_removes_shiftwidth_indent() {
     f.type_text("0");
     f.feed_raw(Key::ctrl_char('d'));
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "abc\n", "vim 9.1: 0<C-d> deletes the whole indent");
+    assert_eq!(
+        f.text(),
+        "abc\n",
+        "vim 9.1: 0<C-d> deletes the whole indent"
+    );
 }
 
 /// **Finding 3 (P2)**: insert `<C-y>` (copy the character from the same column of the line above) is
@@ -76,7 +91,11 @@ fn ctrl_y_copies_char_from_line_above() {
         f.feed_raw(Key::ctrl_char('y'));
     }
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "abcdef\nxxcdey\n", "vim 9.1: i<C-y> copies the line above character by character");
+    assert_eq!(
+        f.text(),
+        "abcdef\nxxcdey\n",
+        "vim 9.1: i<C-y> copies the line above character by character"
+    );
 }
 
 /// **Finding 4 (P2)**: insert `<C-e>` (copy the character from the same column of the line below) is
@@ -92,7 +111,11 @@ fn ctrl_e_copies_char_from_line_below() {
         f.feed_raw(Key::ctrl_char('e'));
     }
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "abxyz\nab\n", "vim 9.1: i<C-e> copies the line below character by character");
+    assert_eq!(
+        f.text(),
+        "abxyz\nab\n",
+        "vim 9.1: i<C-e> copies the line below character by character"
+    );
 }
 
 /// **Finding 5 (P2)**: insert `<C-a>` (reinsert the most recently inserted text) is unbound.
@@ -108,7 +131,11 @@ fn ctrl_a_inserts_last_inserted_text() {
     f.feed_raw(Key::ctrl_char('a'));
     f.type_text("!");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "hello foo\nbarhello !\n", "vim 9.1: i<C-a> replays the last inserted text");
+    assert_eq!(
+        f.text(),
+        "hello foo\nbarhello !\n",
+        "vim 9.1: i<C-a> replays the last inserted text"
+    );
 }
 
 /// **Finding 6 (P2)**: insert `<C-@>` (replay the last inserted text and leave insert) is unbound.
@@ -123,7 +150,11 @@ fn ctrl_at_inserts_last_insert_then_leaves_insert() {
     f.feed(["<Esc>", "i"]);
     f.feed_raw(Key::ctrl_char('@'));
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "hhiix\n", "vim 9.1: i<C-@> replays the last inserted text");
+    assert_eq!(
+        f.text(),
+        "hhiix\n",
+        "vim 9.1: i<C-@> replays the last inserted text"
+    );
     assert!(
         matches!(f.vim.mode(), Mode::Normal),
         "vim 9.1: after i<C-@> insert mode should already have been left"
@@ -143,7 +174,11 @@ fn ctrl_r_equals_expression_register() {
     f.feed(["="]);
     f.type_text("1+1");
     f.feed(["<CR>", "<Esc>"]);
-    assert_eq!(f.text(), "2x\n", "vim 9.1: i<C-r>= evaluates the expression and inserts the result");
+    assert_eq!(
+        f.text(),
+        "2x\n",
+        "vim 9.1: i<C-r>= evaluates the expression and inserts the result"
+    );
 }
 
 // ------------------------------------------------ the accounting rules of the `".` register
@@ -164,7 +199,11 @@ fn empty_insert_session_clears_last_insert_register() {
     f.feed(["<Esc>"]);
     // the "hi" of the first session is still in the buffer; the assertion point is that the second
     // row no longer pastes stale text (the old engine gave "hiZZ\nhiZZ\n"; after clearing, = vim)
-    assert_eq!(f.text(), "hiZZ\nZZ\n", "vim 9.1: after an empty session i<C-r>. pastes nothing");
+    assert_eq!(
+        f.text(),
+        "hiZZ\nZZ\n",
+        "vim 9.1: after an empty session i<C-r>. pastes nothing"
+    );
 }
 
 /// **Finding 9 (P1)**: text deleted by `<C-w>`/`<C-u>` inside the session must be taken out of `".`,
@@ -181,7 +220,11 @@ fn ctrl_w_and_ctrl_u_trim_last_insert_register() {
     f.feed_raw(Key::ctrl_char('r'));
     f.feed(["."]);
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "ZZ\nZZ\n", "vim 9.1: text deleted by C-w no longer enters `\".`");
+    assert_eq!(
+        f.text(),
+        "ZZ\nZZ\n",
+        "vim 9.1: text deleted by C-w no longer enters `\".`"
+    );
 }
 
 /// **Finding 10 (P2)**: a real backspace deletion inside the session must be recorded as a
@@ -198,7 +241,11 @@ fn backspace_in_session_replays_as_backspace_from_last_insert() {
     f.feed_raw(Key::ctrl_char('r'));
     f.feed(["."]);
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "abZZ\nZabZ\n", "vim 9.1: the backspace stored in `\".` executes again on replay");
+    assert_eq!(
+        f.text(),
+        "abZZ\nZabZ\n",
+        "vim 9.1: the backspace stored in `\".` executes again on replay"
+    );
 }
 
 // ------------------------------------------------ macro record / replay
@@ -212,7 +259,11 @@ fn q_quote_records_into_unnamed_register() {
     f.feed(["q", "\"", "i"]);
     f.type_text("x");
     f.feed(["<Esc>", "q", "@", "\""]);
-    assert_eq!(f.text(), "xxZZ\n", "vim 9.1: q\" records into the unnamed register and @\" replays it");
+    assert_eq!(
+        f.text(),
+        "xxZZ\n",
+        "vim 9.1: q\" records into the unnamed register and @\" replays it"
+    );
 }
 
 /// **Finding 12 (P1)**: inside a linewise visual selection `@{reg}` should execute the register (the
@@ -229,7 +280,11 @@ fn at_in_linewise_visual_runs_the_register() {
         "a\ncc\n",
         "vim 9.1: @a inside V deletes the selected row with the replayed x"
     );
-    assert_eq!(f.buf.line_count(), 2, "vim 9.1: the bb row is deleted as a whole line");
+    assert_eq!(
+        f.buf.line_count(),
+        2,
+        "vim 9.1: the bb row is deleted as a whole line"
+    );
 }
 
 // ------------------------------------------------ `.` replay
@@ -245,7 +300,11 @@ fn dot_after_gi_inserts_at_current_cursor() {
     f.feed(["g", "i"]);
     f.type_text("X");
     f.feed(["<Esc>", "w", "w", "."]);
-    assert_eq!(f.text(), "Xfoo bar\nXqux\n", "vim 9.1: . inserts X at the current cursor");
+    assert_eq!(
+        f.text(),
+        "Xfoo bar\nXqux\n",
+        "vim 9.1: . inserts X at the current cursor"
+    );
 }
 
 /// **Finding 14 (P1)**: after a blockwise insert (`<C-v>jI…<Esc>`) the `.` must carry the change into
@@ -280,5 +339,9 @@ fn count_insert_repeat_survives_backspace() {
     f.feed(["3", "i"]);
     f.type_text("fo");
     f.feed(["<BS>", "<Esc>"]);
-    assert_eq!(f.text(), "fffzz\n", "vim 9.1: a backspace does not cancel the count-insert repeat");
+    assert_eq!(
+        f.text(),
+        "fffzz\n",
+        "vim 9.1: a backspace does not cancel the count-insert repeat"
+    );
 }

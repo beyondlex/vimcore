@@ -230,7 +230,8 @@ impl CmdKind {
     /// engine refuses the whole set with `E21` at the command's execution
     /// point instead of running it into a write primitive that cannot
     /// succeed — and, just as importantly, before it can move the cursor or
-    /// drift any register (PLAN_READONLY P1-A).
+    /// drift any register (the read-only pipeline must observe an untouched
+    /// cursor/registers when a rejected edit returns).
     ///
     /// Motions, text objects and entering visual mode are never edits: they
     /// only feed an operator, which is gated separately at
@@ -462,13 +463,14 @@ fn build_rows() -> Vec<(Vec<Key>, Phase, CmdKind)> {
     b.normal(&["g", "u"], CmdKind::Operator(Operator::Lowercase));
     b.normal(&["g", "U"], CmdKind::Operator(Operator::Uppercase));
     b.normal(&["g", "~"], CmdKind::Operator(Operator::ToggleCase));
+    b.normal(&["g", "?"], CmdKind::Operator(Operator::Rot13));
     b.normal(&["g", "q"], CmdKind::Operator(Operator::Format));
     b.normal(&["g", "w"], CmdKind::Operator(Operator::Format));
     // NOTE: there are no `guu`/`gUU`/`g~~`/`gqq` (or `gugu`-style) rows
     // here on purpose: `gu`/`gU`/`g~`/`gq` already RESOLVE at the second
     // key (operator armed, cmd_seq cleared), so a third key can never
     // accumulate in this trie. The linewise doubling forms are handled by
-    // the operator-pending doubling path in state.rs (`gUU` etc. work —
+    // the operator-pending doubling path in state/mod.rs (`gUU` etc. work —
     // engine.rs + fuzz_round10 pin them).
 
     // ---- text objects (pending + visual) ---------------------------------
@@ -605,7 +607,7 @@ fn build_rows() -> Vec<(Vec<Key>, Phase, CmdKind)> {
 
     // ---- normal-mode actions ---------------------------------------------
     b.normal(&["x"], CmdKind::Normal(NormalCmd::DeleteCharForward));
-    // NOTE: no `<Del>` row — the navigation-key interceptor (state.rs) takes
+    // NOTE: no `<Del>` row — the navigation-key interceptor (state/mod.rs) takes
     // "delete" before the trie walk, and visual mode maps it to `d` there
     // too; a trie row would be unreachable.
     b.normal(&["X"], CmdKind::Normal(NormalCmd::DeleteCharBackward));
@@ -898,6 +900,7 @@ fn build_rows() -> Vec<(Vec<Key>, Phase, CmdKind)> {
     b.visual(&["g", "u"], CmdKind::Operator(Operator::Lowercase));
     b.visual(&["g", "U"], CmdKind::Operator(Operator::Uppercase));
     b.visual(&["g", "~"], CmdKind::Operator(Operator::ToggleCase));
+    b.visual(&["g", "?"], CmdKind::Operator(Operator::Rot13));
     b.visual(&["g", "q"], CmdKind::Operator(Operator::Format));
     b.visual(&["p"], CmdKind::Visual(VisualCmd::PutReplace));
     b.visual(&["P"], CmdKind::Visual(VisualCmd::PutReplaceKeep));

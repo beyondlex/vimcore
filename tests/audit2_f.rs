@@ -94,7 +94,7 @@ fn f3_n_does_not_reapply_search_offset() {
 //
 // Repro A: buffer "x foo y\n", (0,0): d / f o o / e <CR>.
 //   vim (oracle): deletes through the end of the matched word → " y".
-//   Engine: cmdline.rs only applies apply_search_offset when motion==None → the operator
+//   Engine: src/cmdline/mod.rs only applies apply_search_offset when motion==None → the operator
 //   span stops at the match start → "foo y\n" (under-deletes "foo").
 // Repro B: same buffer: v / f o o / e <CR>.
 //   vim: the selection extends to the end of the match (cursor offset 4).

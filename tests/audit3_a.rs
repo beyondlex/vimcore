@@ -171,7 +171,11 @@ fn delete_percent_colon_dot_targets_are_rejected() {
     // a) vim rejects: buffer unchanged + E488 message
     let mut f = Fixture::at("a\nb\n", 0, 0);
     ex(&mut f, "1d %");
-    assert_eq!(f.text(), "a\nb\n", "vim 9.1: :1d % reports E488, buffer unchanged");
+    assert_eq!(
+        f.text(),
+        "a\nb\n",
+        "vim 9.1: :1d % reports E488, buffer unchanged"
+    );
     assert!(
         f.host
             .statuses

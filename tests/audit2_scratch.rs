@@ -12,8 +12,26 @@ fn try_keys(vp: (usize, usize), keys: &[&str]) -> String {
 
 #[test]
 fn scratch_isolate_panic() {
-    for vp in [(0usize, 0usize), (usize::MAX, usize::MAX), (0, usize::MAX), (usize::MAX, 0), (9, 0)] {
-        for keys in [&["<C-f>"][..], &["<C-b>"], &["<C-d>"], &["<C-u>"], &["<C-e>"], &["<C-y>"], &["z","z"], &["z","t"], &["z","b"], &["G"], &["g","g"]] {
+    for vp in [
+        (0usize, 0usize),
+        (usize::MAX, usize::MAX),
+        (0, usize::MAX),
+        (usize::MAX, 0),
+        (9, 0),
+    ] {
+        for keys in [
+            &["<C-f>"][..],
+            &["<C-b>"],
+            &["<C-d>"],
+            &["<C-u>"],
+            &["<C-e>"],
+            &["<C-y>"],
+            &["z", "z"],
+            &["z", "t"],
+            &["z", "b"],
+            &["G"],
+            &["g", "g"],
+        ] {
             let r = std::panic::catch_unwind(|| try_keys(vp, keys));
             match r {
                 Ok(s) => println!("vp={vp:?} keys={keys:?}: {s}"),
@@ -43,7 +61,10 @@ fn scratch_offset_col1_check() {
     // /foo/1 with the match NOT at column 0: vim lands in COLUMN 1 of the line below
     let mut f = Fixture::at("xx foo bar\nzzzzz\n", 0, 0);
     f.feed(["/", "f", "o", "o", "/", "1", "<CR>"]);
-    println!("/1 (match at col 3): cursor={} (vim: line1 col0 = 11)", f.cursor());
+    println!(
+        "/1 (match at col 3): cursor={} (vim: line1 col0 = 11)",
+        f.cursor()
+    );
     let mut f = Fixture::at("xx foo bar\nzzzzz\n", 0, 0);
     f.feed(["/", "f", "o", "o", "/", "-", "<CR>"]);
     println!("/- : cursor={}", f.cursor());
@@ -54,15 +75,33 @@ fn scratch_empty_offset_debug() {
     // understand //offset: what pattern got stored?
     let mut f = Fixture::at("foo\nl1\nl2\n", 0, 0);
     f.feed(["/", "f", "o", "o", "<CR>"]);
-    println!("after /foo: cursor={} hl={:?}", f.cursor(), f.host.highlights);
+    println!(
+        "after /foo: cursor={} hl={:?}",
+        f.cursor(),
+        f.host.highlights
+    );
     f.feed(["/", "<CR>"]);
-    println!("after /<CR>: cursor={} hl={:?} statuses={:?}", f.cursor(), f.host.highlights, f.host.statuses);
+    println!(
+        "after /<CR>: cursor={} hl={:?} statuses={:?}",
+        f.cursor(),
+        f.host.highlights,
+        f.host.statuses
+    );
     let mut f = Fixture::at("foo\nl1\nl2\n", 0, 0);
     f.feed(["/", "f", "o", "o", "<CR>", "/", "1", "<CR>"]);
-    println!("after /1 (typed offset): cursor={} hl={:?} statuses={:?}", f.cursor(), f.host.highlights, f.host.statuses);
+    println!(
+        "after /1 (typed offset): cursor={} hl={:?} statuses={:?}",
+        f.cursor(),
+        f.host.highlights,
+        f.host.statuses
+    );
     let mut f = Fixture::at("foo\nl1\nl2\n", 0, 0);
     f.feed(["/", "f", "o", "o", "<CR>", "/", "e", "<CR>"]);
-    println!("after /e (typed): cursor={} statuses={:?}", f.cursor(), f.host.statuses);
+    println!(
+        "after /e (typed): cursor={} statuses={:?}",
+        f.cursor(),
+        f.host.statuses
+    );
 }
 
 #[test]
@@ -70,11 +109,20 @@ fn scratch_dip_empty_vimshape() {
     // vim: dip on a one-empty-line buffer errors? engine silent no-op
     let mut f = Fixture::new("\n");
     f.feed(["d", "i", "p"]);
-    println!("dip on single empty line: text={:?} bells={} statuses={:?}", f.text(), f.host.bells, f.host.statuses);
+    println!(
+        "dip on single empty line: text={:?} bells={} statuses={:?}",
+        f.text(),
+        f.host.bells,
+        f.host.statuses
+    );
     // dap on single empty line
     let mut f = Fixture::new("\n");
     f.feed(["d", "a", "p"]);
-    println!("dap on single empty line: text={:?} bells={}", f.text(), f.host.bells);
+    println!(
+        "dap on single empty line: text={:?} bells={}",
+        f.text(),
+        f.host.bells
+    );
 }
 
 #[test]

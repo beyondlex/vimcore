@@ -20,8 +20,16 @@ fn put_range_address_moves_insertion_point() {
     // paste beside the cursor line
     let mut f = edit("a\nb\nc\nd\ne\n", 2, 0, &[":", "1", "y", " ", "a", "<CR>"]);
     f.feed([":", "0", "p", "u", " ", "a", "<CR>"]);
-    assert_eq!(f.text(), "a\na\nb\nc\nd\ne\n", ":0pu a must paste above line 1");
-    assert_eq!(f.line(), 0, "the cursor should land on the newly pasted line 1");
+    assert_eq!(
+        f.text(),
+        "a\na\nb\nc\nd\ne\n",
+        ":0pu a must paste above line 1"
+    );
+    assert_eq!(
+        f.line(),
+        0,
+        "the cursor should land on the newly pasted line 1"
+    );
 }
 
 /// D2 (P2) the cursor of `:put` should land on the first non-blank of the **last** pasted line
@@ -29,10 +37,19 @@ fn put_range_address_moves_insertion_point() {
 /// oracle: after a three-line register `:$pu`, `line(".")=8` (lines 6-8 pasted, cursor on line 8).
 #[test]
 fn put_cursor_on_last_pasted_line() {
-    let mut f = edit("one\ntwo\nthree\n", 2, 0, &[":", "1", ",", "3", "y", " ", "b", "<CR>"]);
+    let mut f = edit(
+        "one\ntwo\nthree\n",
+        2,
+        0,
+        &[":", "1", ",", "3", "y", " ", "b", "<CR>"],
+    );
     f.feed([":", "p", "u", " ", "b", "<CR>"]);
     // pasted below line 3: new lines 4/5/6, vim puts the cursor on line 6 (0-based 5)
-    assert_eq!(f.line(), 5, ":pu with a multi-line register should leave the cursor on the last pasted line");
+    assert_eq!(
+        f.line(),
+        5,
+        ":pu with a multi-line register should leave the cursor on the last pasted line"
+    );
 }
 
 // ------------------------------------------------------- command-line editing keys
@@ -54,9 +71,17 @@ fn cmdline_up_recalls_prefix_matching_history() {
             ":", "1", "d", "<CR>", ":", "2", "d", "<CR>", ":", "3", "d", "<CR>",
         ],
     );
-    assert_eq!(f.text(), "m2\nm4\n", "the three setup :d commands agree on both sides");
+    assert_eq!(
+        f.text(),
+        "m2\nm4\n",
+        "the three setup :d commands agree on both sides"
+    );
     f.feed([":", "2", "<Up>", "<CR>"]);
-    assert_eq!(f.text(), "m2\n", "with the prefix 2 it should replay :2d (deleting m4), not the newest :3d");
+    assert_eq!(
+        f.text(),
+        "m2\n",
+        "with the prefix 2 it should replay :2d (deleting m4), not the newest :3d"
+    );
     assert!(
         !f.host.statuses.iter().any(|s| s.contains("E16")),
         "it must not replay :3d and report E16 on a two-line buffer: {:?}",
@@ -86,7 +111,12 @@ fn delmarks_uppercase_range_spares_lowercase() {
 /// error and flips ic from its default off to on); the engine gives E518 "Unknown option: invic".
 #[test]
 fn set_inv_spelling_toggles_boolean() {
-    let f = edit("a\n", 0, 0, &[":", "s", "e", "t", " ", "i", "n", "v", "i", "c", "<CR>"]);
+    let f = edit(
+        "a\n",
+        0,
+        0,
+        &[":", "s", "e", "t", " ", "i", "n", "v", "i", "c", "<CR>"],
+    );
     assert!(
         f.host.statuses.is_empty(),
         ":set invic must not report an error: {:?}",
@@ -99,7 +129,12 @@ fn set_inv_spelling_toggles_boolean() {
 /// gives E518 for the boolean form.
 #[test]
 fn set_ampersand_resets_boolean_option() {
-    let f = edit("a\n", 0, 0, &[":", "s", "e", "t", " ", "i", "c", "&", "<CR>"]);
+    let f = edit(
+        "a\n",
+        0,
+        0,
+        &[":", "s", "e", "t", " ", "i", "c", "&", "<CR>"],
+    );
     assert!(
         f.host.statuses.is_empty(),
         ":set ic& must not report an error: {:?}",
@@ -130,7 +165,12 @@ fn set_unknown_name_query_reports_e518() {
 /// "tabstop=4".
 #[test]
 fn set_query_output_two_space_padding() {
-    let f = edit("a\n", 0, 0, &[":", "s", "e", "t", " ", "t", "s", "?", "<CR>"]);
+    let f = edit(
+        "a\n",
+        0,
+        0,
+        &[":", "s", "e", "t", " ", "t", "s", "?", "<CR>"],
+    );
     assert!(
         f.host.statuses.iter().any(|s| s == "  tabstop=4"),
         "the query output should be vim's '  tabstop=4' (two leading spaces): {:?}",
@@ -141,15 +181,24 @@ fn set_query_output_two_space_padding() {
 // ------------------------------------------------------- :le / :ce alignment
 
 /// D9 (P1) the indent argument of `:le {indent}` is ignored completely (`let _ = indent;` in
-/// ex_align of cmdline.rs): vim's `:le 4` on "ab" → "    ab" (oracle LE1), and `:1,2left 2` →
+/// ex_align of src/cmdline/mod.rs): vim's `:le 4` on "ab" → "    ab" (oracle LE1), and `:1,2left 2` →
 /// both lines get 2 spaces (oracle LE3); the engine only does the indent-stripping left alignment.
 #[test]
 fn left_align_honors_indent_argument() {
     let f = edit("ab\n", 0, 0, &[":", "l", "e", " ", "4", "<CR>"]);
     assert_eq!(f.text(), "    ab\n", ":le 4 should prefix 4 spaces");
 
-    let f = edit("ab\ncd\n", 0, 0, &[":", "1", ",", "2", "l", "e", " ", "2", "<CR>"]);
-    assert_eq!(f.text(), "  ab\n  cd\n", ":le 2 with a range adds 2 spaces to every line");
+    let f = edit(
+        "ab\ncd\n",
+        0,
+        0,
+        &[":", "1", ",", "2", "l", "e", " ", "2", "<CR>"],
+    );
+    assert_eq!(
+        f.text(),
+        "  ab\n  cd\n",
+        ":le 2 with a range adds 2 spaces to every line"
+    );
 }
 
 /// D10 (P1) under `noet` the padding of `:ce`/`:ri` follows 'tabstop': tabs first, then spaces
@@ -159,11 +208,17 @@ fn left_align_honors_indent_argument() {
 fn center_padding_composes_tabs_under_noet() {
     // vim used its default ts=8 when the oracle was sampled -- the engine defaults to ts=4 (a
     // deliberate NOTES divergence), so pin ts to 8 first and the oracle's byte expectation holds
-    let mut f = edit("ab\n", 0, 0, &[":", "s", "e", "t", " ", "t", "s", "=", "8", "<CR>"]);
+    let mut f = edit(
+        "ab\n",
+        0,
+        0,
+        &[":", "s", "e", "t", " ", "t", "s", "=", "8", "<CR>"],
+    );
     f.feed([":", "s", "e", "t", " ", "n", "o", "e", "t", "<CR>"]);
     f.feed([":", "c", "e", " ", "4", "0", "<CR>"]);
     assert_eq!(
-        f.text(), "\t\t   ab\n",
+        f.text(),
+        "\t\t   ab\n",
         "the 19-column padding of :ce 40 under noet = 2 tabs + 3 spaces"
     );
 }
@@ -176,10 +231,19 @@ fn center_padding_composes_tabs_under_noet() {
 #[test]
 fn retab_zero_uses_current_tabstop() {
     // as above: pin the oracle's ts=8 premise first
-    let mut f = edit("        ab\n", 0, 0, &[":", "s", "e", "t", " ", "t", "s", "=", "8", "<CR>"]);
+    let mut f = edit(
+        "        ab\n",
+        0,
+        0,
+        &[":", "s", "e", "t", " ", "t", "s", "=", "8", "<CR>"],
+    );
     f.feed([":", "s", "e", "t", " ", "n", "o", "e", "t", "<CR>"]);
     f.feed([":", "r", "e", "t", "a", "b", "!", " ", "0", "<CR>"]);
-    assert_eq!(f.text(), "\tab\n", ":retab! 0 should fold the 8 spaces into 1 tab at ts=8");
+    assert_eq!(
+        f.text(),
+        "\tab\n",
+        ":retab! 0 should fold the 8 spaces into 1 tab at ts=8"
+    );
     assert!(
         !f.host.statuses.iter().any(|s| s.contains("E488")),
         "retab 0 is legal and must not report E488: {:?}",

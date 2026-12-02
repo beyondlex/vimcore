@@ -102,7 +102,11 @@ fn d2w_indent_landing_col0_stays_charwise() {
 fn d2w_over_two_words_deletes_linewise() {
     let mut f = Fixture::at("aaa\nbbb\n", 0, 0);
     f.feed(["d", "2", "w"]);
-    assert!(f.text().is_empty() || f.text() == "\n", "buffer {:?}", f.text());
+    assert!(
+        f.text().is_empty() || f.text() == "\n",
+        "buffer {:?}",
+        f.text()
+    );
     assert_eq!(
         unnamed(&f),
         ("aaa\nbbb\n".to_owned(), RegisterKind::Linewise)
@@ -130,10 +134,7 @@ fn d2w_two_short_words_deletes_two_lines() {
     let mut f = Fixture::at("xx\naa\nbbb\n", 0, 0);
     f.feed(["d", "2", "w"]);
     expect_buf(&f, "bbb\n", 0);
-    assert_eq!(
-        unnamed(&f),
-        ("xx\naa\n".to_owned(), RegisterKind::Linewise)
-    );
+    assert_eq!(unnamed(&f), ("xx\naa\n".to_owned(), RegisterKind::Linewise));
 }
 
 /// `d3w` covers all three lines linewise -> empty buffer. Source: vim, case d5
@@ -142,7 +143,11 @@ fn d2w_two_short_words_deletes_two_lines() {
 fn d3w_deletes_the_whole_buffer_linewise() {
     let mut f = Fixture::at("aaa\nbbb\nccc\n", 0, 0);
     f.feed(["d", "3", "w"]);
-    assert!(f.text().is_empty() || f.text() == "\n", "buffer {:?}", f.text());
+    assert!(
+        f.text().is_empty() || f.text() == "\n",
+        "buffer {:?}",
+        f.text()
+    );
     assert_eq!(
         unnamed(&f),
         ("aaa\nbbb\nccc\n".to_owned(), RegisterKind::Linewise)
@@ -193,10 +198,7 @@ fn yaw_from_trailing_blanks_stops_at_word_end() {
 fn yaw_from_gap_captures_gap_nl_word() {
     let mut f = Fixture::at("a   \nb\n", 0, 1);
     f.feed(["y", "a", "w"]);
-    assert_eq!(
-        unnamed(&f),
-        ("   \nb".to_owned(), RegisterKind::Charwise)
-    );
+    assert_eq!(unnamed(&f), ("   \nb".to_owned(), RegisterKind::Charwise));
 }
 
 /// `daw` of the same gap span deletes gap+NL+word charwise, leaving "a\n".
@@ -206,10 +208,7 @@ fn daw_from_gap_leaves_the_first_word_and_nl() {
     let mut g = Fixture::at("a   \nb\n", 0, 1);
     g.feed(["d", "a", "w"]);
     expect_buf(&g, "a\n", 0);
-    assert_eq!(
-        unnamed(&g),
-        ("   \nb".to_owned(), RegisterKind::Charwise)
-    );
+    assert_eq!(unnamed(&g), ("   \nb".to_owned(), RegisterKind::Charwise));
 }
 
 /// `yaw` on an EMPTY line: charwise NL + next word (no trailing NL).
@@ -228,10 +227,7 @@ fn yaw_on_empty_line_is_charwise_without_trailing_nl() {
 fn daw_on_empty_line_is_linewise_pair() {
     let mut f = Fixture::at("foo\n\nbar\n", 1, 0);
     f.feed(["d", "a", "w"]);
-    assert_eq!(
-        unnamed(&f),
-        ("\nbar\n".to_owned(), RegisterKind::Linewise)
-    );
+    assert_eq!(unnamed(&f), ("\nbar\n".to_owned(), RegisterKind::Linewise));
     assert_eq!(f.text(), "foo\n");
     assert_eq!(f.cursor(), 0);
 }
@@ -244,10 +240,7 @@ fn d2w_from_empty_line_deletes_next_line() {
     let mut f = Fixture::at("foo\n\nbar\n", 1, 0);
     f.feed(["d", "2", "w"]);
     expect_buf(&f, "foo\n", 0);
-    assert_eq!(
-        unnamed(&f),
-        ("\nbar\n".to_owned(), RegisterKind::Linewise)
-    );
+    assert_eq!(unnamed(&f), ("\nbar\n".to_owned(), RegisterKind::Linewise));
 }
 
 /// `diw` on an empty line fails quietly (buffer untouched).
@@ -268,18 +261,12 @@ fn d2aw_crosses_the_line_boundary_once() {
     let mut f = Fixture::at("aa bb\ncc dd\n", 0, 3);
     f.feed(["d", "2", "a", "w"]);
     expect_buf(&f, "aa dd\n", 3);
-    assert_eq!(
-        unnamed(&f),
-        ("bb\ncc ".to_owned(), RegisterKind::Charwise)
-    );
+    assert_eq!(unnamed(&f), ("bb\ncc ".to_owned(), RegisterKind::Charwise));
 
     let mut g = Fixture::at("ab cd\nef gh\n", 0, 3);
     g.feed(["d", "2", "a", "w"]);
     expect_buf(&g, "ab gh\n", 3);
-    assert_eq!(
-        unnamed(&g),
-        ("cd\nef ".to_owned(), RegisterKind::Charwise)
-    );
+    assert_eq!(unnamed(&g), ("cd\nef ".to_owned(), RegisterKind::Charwise));
 }
 
 /// `d2w` mid-line whose second w reaches the final line's EOL: deletes
@@ -340,7 +327,11 @@ fn di_block_count_beyond_outer_blocks_is_a_noop() {
 fn da_brace_from_inside_empties_the_buffer() {
     let mut f = Fixture::at("{\na\n}\n", 1, 0);
     f.feed(["d", "a", "{"]);
-    assert!(f.text().is_empty() || f.text() == "\n", "buffer {:?}", f.text());
+    assert!(
+        f.text().is_empty() || f.text() == "\n",
+        "buffer {:?}",
+        f.text()
+    );
 }
 
 /// `dip` where the entire buffer is one paragraph empties it.
@@ -350,11 +341,19 @@ fn da_brace_from_inside_empties_the_buffer() {
 fn dip_on_sole_paragraph_empties_the_buffer() {
     let mut f = Fixture::at("hello\n", 0, 0);
     f.feed(["d", "i", "p"]);
-    assert!(f.text().is_empty() || f.text() == "\n", "buffer {:?}", f.text());
+    assert!(
+        f.text().is_empty() || f.text() == "\n",
+        "buffer {:?}",
+        f.text()
+    );
 
     let mut g = Fixture::at("a\nb\nc\n", 1, 0);
     g.feed(["d", "i", "p"]);
-    assert!(g.text().is_empty() || g.text() == "\n", "buffer {:?}", g.text());
+    assert!(
+        g.text().is_empty() || g.text() == "\n",
+        "buffer {:?}",
+        g.text()
+    );
     assert_eq!(
         unnamed(&g),
         ("a\nb\nc\n".to_owned(), RegisterKind::Linewise)
@@ -428,14 +427,58 @@ fn edge_feeds_do_not_panic() {
     // (buffer, line, col, keys) torture list — surviving without a panic is
     // the whole assertion.
     let cases: Vec<(&str, usize, usize, Vec<&str>)> = vec![
-        ("", 0, 0, vec!["d", "2", "w", "d", "a", "w", "y", "i", "w", "d", "i", "s", "2", "d", "i", ")"]),
-        ("\n", 0, 0, vec!["d", "a", "w", "y", "a", "w", "d", "2", "w", "d", "i", "p"]),
-        ("a", 0, 0, vec!["d", "2", "w", "d", "3", "w", "d", "a", "w", "y", "a", "w", "d", "0", "d", "$"]),
-        (" ", 0, 0, vec!["d", "a", "w", "d", "i", "w", "d", "2", "w", "c", "a", "w"]),
-        ("x\ny\nz", 2, 1, vec!["d", "2", "w", "d", "a", "w", "y", "2", "w", "d", "i", "}"]),
-        ("(((", 0, 0, vec!["2", "d", "i", "(", "d", "a", ")", "d", "i", "%"]),
-        ("a.b\n \nc.d", 1, 0, vec!["d", "i", "s", "d", "a", "s", "d", "2", "a", "w"]),
-        ("foo\n\n", 1, 0, vec!["d", "2", "a", "w", "y", "2", "e", "d", "2", "e"]),
+        (
+            "",
+            0,
+            0,
+            vec![
+                "d", "2", "w", "d", "a", "w", "y", "i", "w", "d", "i", "s", "2", "d", "i", ")",
+            ],
+        ),
+        (
+            "\n",
+            0,
+            0,
+            vec!["d", "a", "w", "y", "a", "w", "d", "2", "w", "d", "i", "p"],
+        ),
+        (
+            "a",
+            0,
+            0,
+            vec![
+                "d", "2", "w", "d", "3", "w", "d", "a", "w", "y", "a", "w", "d", "0", "d", "$",
+            ],
+        ),
+        (
+            " ",
+            0,
+            0,
+            vec!["d", "a", "w", "d", "i", "w", "d", "2", "w", "c", "a", "w"],
+        ),
+        (
+            "x\ny\nz",
+            2,
+            1,
+            vec!["d", "2", "w", "d", "a", "w", "y", "2", "w", "d", "i", "}"],
+        ),
+        (
+            "(((",
+            0,
+            0,
+            vec!["2", "d", "i", "(", "d", "a", ")", "d", "i", "%"],
+        ),
+        (
+            "a.b\n \nc.d",
+            1,
+            0,
+            vec!["d", "i", "s", "d", "a", "s", "d", "2", "a", "w"],
+        ),
+        (
+            "foo\n\n",
+            1,
+            0,
+            vec!["d", "2", "a", "w", "y", "2", "e", "d", "2", "e"],
+        ),
     ];
     for (buf, line, col, keys) in cases {
         let mut f = Fixture::at(buf, line, col);

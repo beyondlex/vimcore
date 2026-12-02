@@ -30,6 +30,9 @@ pub enum Operator {
     Lowercase,
     Uppercase,
     ToggleCase,
+    /// `g?{motion}` — ROT13 over the span (vim's `op_rot13`); `g??` is the
+    /// linewise doubling, exactly like `g~~`.
+    Rot13,
     Format,
     /// `!{motion}{cmd}` — pipe the lines through a shell command (audit B3;
     /// the engine spawns `sh -c` itself, exactly like vim does)
@@ -52,6 +55,16 @@ pub struct OpSpan {
     pub linewise: bool,
 }
 
+impl OpSpan {
+    /// First and last LINE index the span covers. Linewise operators, indent
+    /// changes and `:s`-style per-line loops all need the pair, and the last
+    /// line must come from [`last_line_of_span`] — a bare
+    /// `offset_to_line(end)` names the line AFTER a span that ends on a
+    /// newline, and mis-resolves a final line with no trailing newline.
+    pub(crate) fn lines(&self, buf: &dyn VimBuffer) -> (usize, usize) {
+        (buf.offset_to_line(self.start), last_line_of_span(buf, self))
+    }
+}
 /// Turn a motion result into an operator span, applying the special cases.
 pub fn span_from_motion(
     vim: &VimState,
@@ -138,9 +151,7 @@ pub fn span_from_motion(
                 // host's slice/delete panicked; vim `2cw` on "中文 bar"
                 // changes through 文's LAST byte)
                 let word_end = word::next_word_end(buf, target, big);
-                let word_end = buf
-                    .next_char_offset(word_end)
-                    .unwrap_or(word_end + 1);
+                let word_end = buf.next_char_offset(word_end).unwrap_or(word_end + 1);
                 return OpSpan {
                     start,
                     end: word_end.max(buf.line_end(start_line)),
@@ -254,26 +265,18 @@ pub fn span_from_motion(
     } else {
         (target, start)
     };
-    // vim's exclusive rule 3 (`:h exclusive`): an INCLUSIVE motion whose
-    // start is at or before the first non-blank moves its start to the
-    // first non-blank (audit5 B-12: `dg_` on "  ab  cd  " deletes only
-    // "ab  cd" — the leading blanks survive with the trailing ones). Only
-    // the downward/cursor-side shape adjusts here; the upward cursor side
-    // is the span's hi and has no pinned oracle shape.
-    let mut lo = lo;
-    if result.kind == MotionKind::Inclusive
-        && target >= start
-        && start <= buf.first_non_blank(start_line)
-    {
-        // guards: an all-whitespace line has no content start (the fnb
-        // probe clamps onto the LAST char — parity T6: dg_ on "   " deletes
-        // 1..3 chars from the cursor), and a zero-width span has nothing to
-        // move
-        let fnb = buf.first_non_blank(start_line);
-        if fnb < buf.line_end(start_line) && lo < hi {
-            lo = lo.max(fnb);
-        }
-    }
+    // No start adjustment here. `:h exclusive` has exactly two rules (both
+    // about an EXCLUSIVE end in column 1, handled above and below); an
+    // INCLUSIVE motion's start is simply the cursor. The old "rule 3" here
+    // moved the start to the first non-blank to reproduce audit5 B-12
+    // (`dg_` on "  ab  cd  " keeps the leading blanks) — but that shape is
+    // vim's *cursor*, not its span: a freshly loaded file puts the cursor on
+    // the first non-blank (src/fileio.c `setcaretpos` via `beginline
+    // (BL_WHITE | BL_FIX)`), so vim's `dg_` starts at col 3, not col 1. From
+    // an explicit col 1 the rule mispredicts: oracle (2026-12 pass #4, PTY +
+    // `-c normal!` agree) on "  ab  cd  \n" gives `0dg_` -> b"  \n" and on
+    // "  abcd\n" `0d$` -> b"\n", `0d4l` -> b"cd\n" — i.e. the leading blanks
+    // DO go. Hosts that model a file load must place the cursor accordingly.
     let end = match result.kind {
         MotionKind::Inclusive => {
             // an inclusive span must never swallow the newline itself —
@@ -386,6 +389,50 @@ pub(crate) fn promote_blank_residue_delete(buf: &dyn VimBuffer, span: &mut OpSpa
     }
 }
 
+/// The two range adjustments vim applies to a CHARWISE sentence span in
+/// `do_pending_operator` / `op_delete`, both of which turn it LINWISE:
+///
+/// * the column-0 end adjustment (`ops.c` "If the end of an operator is in
+///   column one while motion_type is MCHAR and inclusive is FALSE"): a span
+///   whose end sits on a line start, running over more than one line, becomes
+///   linewise when its start is at/before the line's first non-blank —
+///   otherwise it stops at the previous line's last character. `dis` on
+///   "aa\nbb\n\ncc\n" yanks/deletes `aa\nbb\n` with regtype `V` because the
+///   sentence ran to the blank line that ends its paragraph.
+/// * the cpo-`z` promotion in `op_delete` ("Imitate the strange Vi
+///   behaviour"): a multi-line charwise DELETE whose residue after the span
+///   end is blank. `dis` on "Aaa\nBbb\n" is linewise (`Aaa\nBbb\n`, type `V`)
+///   where the same object yanked is charwise (`Aaa\nBbb`, type `v`).
+///
+/// Neither runs in Visual mode: vim gates the first on `!oap->is_VIsual` (with
+/// `'selection'` inclusive) and the second on `!oap->is_VIsual` too, so `vis`
+/// on the same buffers stays charwise.
+fn promote_sentence_span(buf: &dyn VimBuffer, span: &mut OpSpan, is_delete: bool) {
+    if span.linewise || span.end <= span.start {
+        return;
+    }
+    span.end = span.end.min(buf.len());
+    let start_line = buf.offset_to_line(span.start);
+    let end_line = buf.offset_to_line(span.end);
+    if end_line != start_line
+        && span.end == buf.line_start(end_line)
+        && span.start <= buf.first_non_blank(start_line)
+    {
+        *span = OpSpan {
+            start: buf.line_start(start_line),
+            end: span.end,
+            linewise: true,
+        };
+        return;
+    }
+    // the residue probe reads `span.end..line_end(end_line)`, so a span that
+    // ends PAST its line's content (a count that ran to `buf.len()` on a
+    // buffer whose last line is non-empty) has nothing to test
+    if is_delete && span.end <= buf.line_end(end_line) {
+        promote_blank_residue_delete(buf, span);
+    }
+}
+
 /// Span for a text object.
 pub fn span_from_object(object: ObjectRange) -> OpSpan {
     OpSpan {
@@ -454,6 +501,23 @@ pub fn object_span_count(
         count,
         vim.options.ignorecase,
     )?;
+    // vim's sentence range is a MOTION range, so `do_pending_operator` post-
+    // processes it; the families above (`w`) already carry their own copy of
+    // the rules and the block/paragraph shapes never land on a column-0
+    // boundary, so this is scoped to the sentence object.
+    if matches!(object, objects::TextObject::Sentence { .. })
+        && !matches!(vim.mode, Mode::Visual { .. })
+    {
+        let mut span = span_from_object(range);
+        promote_sentence_span(
+            buf,
+            &mut span,
+            vim.op == Some(Operator::Delete) && !range.linewise,
+        );
+        range.start = span.start;
+        range.end = span.end;
+        range.linewise = span.linewise;
+    }
     // a count repeats the object by RE-SCANNING from the span's end (vim
     // 9.1: `v2i"` both quoted strings, `v2i(` climbs to the enclosing block,
     // `v2ap` the next paragraph — all fall out of scan-from-end).
@@ -573,10 +637,7 @@ pub fn delete_span(vim: &mut VimState, ctx: &mut Ctx, span: &OpSpan, register: O
     vim.edit_delete(ctx, span.start..span.end);
 
     vim.cursor.offset = if span.linewise {
-        let line = ctx
-            .buf
-            .offset_to_line(span.start)
-            .min(ctx.buf.line_count() - 1);
+        let line = ctx.buf.offset_to_line(span.start).min(ctx.buf.last_line());
         ctx.buf.first_non_blank(line)
     } else {
         clamp_cursor(ctx.buf, span.start)
@@ -604,6 +665,20 @@ pub struct BlockSpan {
     /// UNPADDED row texts). The flag rides along so the yank skips its
     /// rectangle padding and block `A` skips its append-column pads.
     pub dollar: bool,
+}
+
+impl BlockSpan {
+    /// Byte offset where the rectangle starts (first row's start), 0 for an
+    /// empty rectangle.
+    pub(crate) fn first_start(&self) -> usize {
+        self.rows.first().map(|r| r.start).unwrap_or(0)
+    }
+
+    /// Byte offset just past the rectangle's last row, 0 for an empty
+    /// rectangle.
+    pub(crate) fn last_end(&self) -> usize {
+        self.rows.last().map(|r| r.end).unwrap_or(0)
+    }
 }
 
 /// The block's byte range on ONE line: every char whose display-column
@@ -646,9 +721,7 @@ pub fn block_row_range(
             let mut hi = hi;
             while hi < end {
                 match buf.char_at(hi) {
-                    Some(c) if c == '\u{200D}' || crate::buffer::char_display_width(c) == 0 => {
-                        hi += c.len_utf8()
-                    }
+                    Some(c) if crate::buffer::is_cluster_continuation(c) => hi += c.len_utf8(),
                     _ => break,
                 }
             }
@@ -819,8 +892,7 @@ pub fn apply(
                 return;
             }
             let buf = &*ctx.buf;
-            let first_line = buf.offset_to_line(span.start);
-            let last_line = last_line_of_span(buf, span);
+            let (first_line, last_line) = span.lines(buf);
             // paren stack over every line ABOVE the span: the innermost
             // unclosed `(` gives the lisp indent column (col + 1)
             let mut stack: Vec<usize> = Vec::new();
@@ -881,8 +953,7 @@ pub fn apply(
             vim.begin_edit();
             vim.edit_replace(ctx, start..end, &new_text);
             vim.end_edit(ctx);
-            vim.cursor.offset = crate::buffer::clamp_cursor(ctx.buf, start);
-            vim.cursor.desired_col = None;
+            vim.land_cursor(ctx.buf, start);
             if vim.edit_generation != gen {
                 vim.bump(ctx);
             }
@@ -901,8 +972,7 @@ pub fn apply(
         // `:h v_D` deletes whole lines from any non-block visual kind).
         // Blockwise is handled in apply_block_operator (per-row col..EOL).
         Operator::DeleteToEnd => {
-            let first = ctx.buf.offset_to_line(span.start);
-            let last = last_line_of_span(ctx.buf, span);
+            let (first, last) = span.lines(ctx.buf);
             let s2 = OpSpan {
                 start: ctx.buf.line_start(first),
                 end: ctx.buf.line_range(last).end,
@@ -968,24 +1038,22 @@ pub fn apply(
             }
         }
         Operator::IndentLeft | Operator::IndentRight => {
-            let first = ctx.buf.offset_to_line(span.start);
-            let last = last_line_of_span(ctx.buf, span);
+            let (first, last) = span.lines(ctx.buf);
             for line in first..=last {
                 shift_line(vim, ctx, line, matches!(op, Operator::IndentRight));
             }
-            vim.cursor.offset = ctx.buf.first_non_blank(first.min(ctx.buf.line_count() - 1));
+            vim.cursor.offset = ctx.buf.first_non_blank(first.min(ctx.buf.last_line()));
             vim.cursor.desired_col = None;
         }
         Operator::Format => {
             let last_line = last_line_of_span(ctx.buf, span);
             format_lines(vim, ctx, span.start, last_line);
         }
-        Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase => {
+        Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13 => {
             let text = ctx.buf.slice(span.start..span.end);
             let mapped = case_mapped_text(op, &text);
             vim.edit_replace(ctx, span.start..span.end, &mapped);
-            vim.cursor.offset = clamp_cursor(ctx.buf, span.start);
-            vim.cursor.desired_col = None;
+            vim.land_cursor(ctx.buf, span.start);
         }
     }
     // The final off-the-newline clamp is for BLOCK cursors only: an operator
@@ -1142,9 +1210,21 @@ pub(crate) fn case_mapped_text(op: Operator, text: &str) -> String {
         .map(|c| match op {
             Operator::Lowercase => lowercase_char(c),
             Operator::Uppercase => uppercase_char(c),
+            // vim's `swapchar(OP_ROT13)`: only ASCII letters rotate, case is
+            // preserved (`src/ops.c`)
+            Operator::Rot13 => rot13_char(c).to_string(),
             _ => toggle_case(c),
         })
         .collect()
+}
+
+/// The ROT13 half-turn for one character; non-letters pass through.
+pub fn rot13_char(c: char) -> char {
+    match c {
+        'a'..='m' | 'A'..='M' => char::from_u32(c as u32 + 13).unwrap_or(c),
+        'n'..='z' | 'N'..='Z' => char::from_u32(c as u32 - 13).unwrap_or(c),
+        _ => c,
+    }
 }
 
 /// Shift one line left/right by `shiftwidth` — vim's COLUMN model: the
@@ -1318,8 +1398,7 @@ fn veto_readonly_write(_vim: &VimState, ctx: &mut Ctx, register: Option<char>) -
     false
 }
 
-/// `p` / `P`: paste a register. An unset register reports vim's feedback
-/// (bell — vim shows E353: Nothing in register) instead of a silent no-op.
+/// `p` / `P`: paste a register as its OWN kind.
 pub fn put(vim: &mut VimState, ctx: &mut Ctx, register: char, count: usize, after: bool) {
     put_ex(vim, ctx, register, count, after, false)
 }
@@ -1337,48 +1416,72 @@ pub fn put_ex(
     leave_after: bool,
 ) {
     let Some(data) = vim.regs().get_for_paste(register, ctx.host) else {
-        // vim's do_put reports `E353: Nothing in register %s` (register.c
-        // do_put) — the unnamed register shows as `"`. The old code rang the
-        // bell silently, so the status bar never carried the message.
-        let name = if register == crate::registers::UNNAMED {
-            "\"".to_owned()
-        } else {
-            register.to_string()
-        };
-        ctx.host
-            .status_message(&format!("E353: Nothing in register {name}"));
-        vim.note_bell(ctx);
+        // Each unresolvable register has its OWN vim error (register.c
+        // `get_spec_reg`): the file/history specials report E32/E23/E30/E35/E29
+        // because the missing thing is the underlying state, not the slot.
+        // A `=` with no remembered expression is the one SILENT case.
+        if let Some(message) = crate::registers::unset_read_message(register) {
+            ctx.host.status_message(&message);
+            vim.note_bell(ctx);
+        }
         return;
+    };
+    put_data(vim, ctx, &data, count, after, leave_after, false)
+}
+
+/// Place an ALREADY-RESOLVED register. `as_lines` is vim's `PUT_LINE`: it
+/// overrides the register TYPE to MLINE, so a charwise or blockwise register
+/// lands as WHOLE LINES and an empty one lands as one empty line. `:put` sets
+/// it; the normal-mode `p`/`P` funnels do not, so the two spellings of pasting
+/// the same register genuinely differ.
+pub(crate) fn put_data(
+    vim: &mut VimState,
+    ctx: &mut Ctx,
+    data: &crate::registers::Register,
+    count: usize,
+    after: bool,
+    leave_after: bool,
+    as_lines: bool,
+) {
+    // vim's `PUT_LINE`: the register type becomes MLINE, so block rows land as
+    // separate lines and an empty charwise register lands as one empty line.
+    let kind = if as_lines {
+        RegisterKind::Linewise
+    } else {
+        data.kind
     };
     // A linewise register always represents WHOLE lines, so an empty one is
     // one empty line (e.g. `yy` on the only line of an empty buffer): `p`
     // inserts an empty line rather than nothing (vim 9.1 parity). A charwise
     // register that is empty has nothing to place.
     let mut text = if data.text.is_empty() {
-        if data.kind != RegisterKind::Linewise {
+        if kind != RegisterKind::Linewise {
             return;
         }
         "\n".to_owned()
     } else {
         data.text.clone()
     };
-    // A linewise register is newline-terminated by definition. Yanking a
-    // trailing-newline-less tail line (`set noeol` files) stored it bare, and
-    // `text.repeat(count)` then glued the copies HORIZONTALLY (`yy3p` on
-    // noeol "abc" = "abc\nabcabcabc" — audit C2); normalize before repeating.
-    if data.kind == RegisterKind::Linewise && !text.ends_with('\n') {
+    // A linewise register is newline-terminated by definition, and
+    // `Registers::store_ext` enforces that for everything the engine yanks.
+    // The remaining hole is a host-supplied register: `"+`/`"*` read the
+    // clipboard directly (a multi-line clipboard text is guessed as linewise,
+    // divergence #2) and arrives bare, which would make `text.repeat(count)`
+    // glue the copies HORIZONTALLY (`yy3p` on noeol "abc" =
+    // "abc\nabcabcabc" — audit C2). Normalize before repeating.
+    if kind == RegisterKind::Linewise && !text.ends_with('\n') {
         text.push('\n');
     }
     let count = clamped_repeat_count(text.len(), count.max(1));
 
-    if data.kind == RegisterKind::Blockwise {
+    if kind == RegisterKind::Blockwise {
         put_blockwise(vim, ctx, &text, count, after, leave_after);
         return;
     }
     let repeated = text.repeat(count);
     let pasted_line_count = repeated.matches('\n').count().max(1);
 
-    if data.kind == RegisterKind::Linewise {
+    if kind == RegisterKind::Linewise {
         let line = ctx.buf.offset_to_line(vim.cursor.offset);
         let line_end = ctx.buf.line_end(line);
         let has_newline = ctx.buf.line_range(line).end > line_end;
@@ -1434,11 +1537,8 @@ pub fn put_ex(
         } else {
             insert_at
         };
-        let cursor_line = ctx
-            .buf
-            .offset_to_line(cursor_at)
-            .min(ctx.buf.line_count() - 1);
-        let last_pasted = (cursor_line + pasted_line_count - 1).min(ctx.buf.line_count() - 1);
+        let cursor_line = ctx.buf.offset_to_line(cursor_at).min(ctx.buf.last_line());
+        let last_pasted = (cursor_line + pasted_line_count - 1).min(ctx.buf.last_line());
         // `'[`/`']` change marks: first pasted char .. last pasted char
         // (audit5 C-5 — do_put's b_op_start/b_op_end accounting). The `]`
         // lands on the last pasted CHAR's start — line_end-1 is the last
@@ -1456,7 +1556,7 @@ pub fn put_ex(
             // buffer end, where the clamp hides the difference); gP
             // linewise: ditto (`:h gp` "just after the new text")
             let line = cursor_line + pasted_line_count;
-            vim.cursor.offset = ctx.buf.first_non_blank(line.min(ctx.buf.line_count() - 1));
+            vim.cursor.offset = ctx.buf.first_non_blank(line.min(ctx.buf.last_line()));
         } else {
             vim.cursor.offset = ctx.buf.first_non_blank(cursor_line);
         }
@@ -1911,8 +2011,7 @@ pub fn replace_chars_from_neighbor(
     // pre-edit `end` no longer exists when the replacement is shorter —
     // the old `end - last_len` landed inside the NEXT multibyte char,
     // fuzz round35)
-    vim.cursor.offset = clamp_cursor(ctx.buf, last_pos_new_start);
-    vim.cursor.desired_col = None;
+    vim.land_cursor(ctx.buf, last_pos_new_start);
     true
 }
 
@@ -1942,22 +2041,20 @@ pub fn visual_replace(vim: &mut VimState, ctx: &mut Ctx, ch: char) {
                 let n = crate::buffer::grapheme_count(ctx.buf, range.clone());
                 vim.edit_replace(ctx, range.clone(), &replacement.repeat(n));
             }
-            vim.cursor.offset =
-                clamp_cursor(ctx.buf, block.rows.first().map(|r| r.start).unwrap_or(0));
+            vim.cursor.offset = clamp_cursor(ctx.buf, block.first_start());
         }
         VisualKind::Line => {
             let Some(span) = span_from_visual(vim, ctx.buf) else {
                 return;
             };
-            let first = ctx.buf.offset_to_line(span.start);
-            let last = last_line_of_span(ctx.buf, &span);
+            let (first, last) = span.lines(ctx.buf);
             for line in (first..=last).rev() {
                 let ls = ctx.buf.line_start(line);
                 let le = ctx.buf.line_end(line);
                 let n = crate::buffer::grapheme_count(ctx.buf, ls..le);
                 vim.edit_replace(ctx, ls..le, &replacement.repeat(n));
             }
-            vim.cursor.offset = ctx.buf.first_non_blank(first.min(ctx.buf.line_count() - 1));
+            vim.cursor.offset = ctx.buf.first_non_blank(first.min(ctx.buf.last_line()));
         }
         VisualKind::Char => {
             let Some(span) = span_from_visual(vim, ctx.buf) else {
@@ -2011,7 +2108,6 @@ pub fn toggle_chars(vim: &mut VimState, ctx: &mut Ctx, count: usize) -> bool {
     // vim's `~` moves right past the last toggled char (staying on it only
     // at line end); byte arithmetic uses the consumed span so multi-byte
     // chars don't park the cursor mid-character
-    vim.cursor.offset = clamp_cursor(ctx.buf, start + mapped.len());
-    vim.cursor.desired_col = None;
+    vim.land_cursor(ctx.buf, start + mapped.len());
     true
 }

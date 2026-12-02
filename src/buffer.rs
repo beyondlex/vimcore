@@ -39,6 +39,14 @@ pub trait VimBuffer {
         self.line_range(line).start
     }
 
+    /// Index of the last line. The TCK guarantees `line_count() >= 1`, but a
+    /// conforming host is not the only caller (`VimBuffer` is public), so this
+    /// saturates instead of underflowing the way a bare `line_count() - 1`
+    /// would on a 0-line buffer.
+    fn last_line(&self) -> usize {
+        self.line_count().saturating_sub(1)
+    }
+
     /// Offset of the line's end, *before* the newline.
     fn line_end(&self, line: usize) -> usize {
         let range = self.line_range(line);
@@ -90,11 +98,7 @@ pub trait VimBuffer {
         let (indent, _) = self.line_indent(line);
         let end = self.line_end(line);
         let mut at = (start + indent).min(end);
-        while at < end
-            && self
-                .char_at(at)
-                .is_some_and(|c| c == '\u{200D}' || char_display_width(c) == 0)
-        {
+        while at < end && self.char_at(at).is_some_and(is_cluster_continuation) {
             at += self.char_at(at).map_or(1, |c| c.len_utf8());
         }
         if at == end && end > start && self.char_at(end) == Some('\n') {
@@ -108,7 +112,7 @@ pub trait VimBuffer {
                     break;
                 }
                 match self.char_at(prev) {
-                    Some(c) if c == '\u{200D}' || char_display_width(c) == 0 => p = prev,
+                    Some(c) if is_cluster_continuation(c) => p = prev,
                     _ => break,
                 }
             }
@@ -134,7 +138,7 @@ pub trait VimBuffer {
 /// Both primitives are **optional**: the default refuses (`false`), so a
 /// read-only host (a diff viewer, a log pager) joins the engine with an EMPTY
 /// impl and lets the engine's `'modifiable'` gate report vim's `E21` instead
-/// of having to fake the edit path (PLAN_READONLY P1-A).
+/// of having to fake the edit path.
 ///
 /// A host that accepts edits returns `true` and performs the mutation; a
 /// `false` return means "nothing happened" and the engine leaves every stored
@@ -182,7 +186,7 @@ impl<'a> RoBuffer<'a> {
     }
 }
 
-// Forwarding (not just the required six): a host may override any provided
+// Forwarding (not just the required methods): a host may override any provided
 // helper (`first_non_blank`, `line_indent`, …) with a cheaper implementation,
 // and the adapter must not silently fall back to the generic default.
 impl VimBuffer for RoBuffer<'_> {
@@ -281,7 +285,7 @@ pub fn floor_to_char_boundary(buf: &dyn VimBuffer, offset: usize) -> usize {
 pub fn grapheme_cluster_start(buf: &dyn VimBuffer, offset: usize) -> usize {
     let mut s = offset;
     while let Some(c) = buf.char_at(s) {
-        if c == '\u{200D}' || char_display_width(c) == 0 {
+        if is_cluster_continuation(c) {
             match buf.prev_char_offset(s) {
                 Some(p) if buf.char_at(p) != Some('\n') => s = p,
                 _ => break,
@@ -324,7 +328,7 @@ pub fn clamp_cursor(buf: &dyn VimBuffer, offset: usize) -> usize {
     // mid-line snap: the char AT the offset may itself be a continuation
     if matches!(
         buf.char_at(offset),
-        Some(c) if c == '\u{200D}' || char_display_width(c) == 0
+        Some(c) if is_cluster_continuation(c)
     ) {
         grapheme_cluster_start(buf, offset)
     } else {
@@ -355,6 +359,19 @@ pub fn char_display_width_at(c: char, col: usize, ts: usize) -> usize {
     } else {
         char_display_width(c)
     }
+}
+
+/// Is `c` a grapheme-cluster CONTINUATION (combining mark, variation
+/// selector, ZWJ, tag char)? Continuations are invisible: they ride on the
+/// starter before them, so a cursor must never land between a base and its
+/// marks (`x` there would split the cluster) and a word run must not end at
+/// one. Every such char has display width 0 — ZWJ (U+200D) included, so the
+/// width test alone is the whole rule (an older spelling of this predicate
+/// carried a redundant `c == '\u{200D}' ||` arm). A newline has width 1 and
+/// is therefore never a continuation, which is what makes the UAX #29 GB4
+/// hard boundary fall out of this test for free.
+pub fn is_cluster_continuation(c: char) -> bool {
+    char_display_width(c) == 0
 }
 
 /// The display column of `offset` within its line.
@@ -449,7 +466,7 @@ pub fn next_grapheme_offset(buf: &dyn VimBuffer, offset: usize) -> Option<usize>
                 break;
             };
             o = joined_end;
-        } else if char_display_width(c) == 0 {
+        } else if is_cluster_continuation(c) {
             // a mark right after a newline stands alone (GB4)
             match buf.prev_char_offset(o) {
                 Some(p) if buf.char_at(p) == Some('\n') => break,
@@ -500,7 +517,7 @@ pub fn last_grapheme_start(s: &str) -> Option<usize> {
         o += c.len_utf8();
         let prev = prev_char;
         prev_char = Some(c);
-        if c == '\u{200D}' || char_display_width(c) == 0 {
+        if is_cluster_continuation(c) {
             // continuation char: the cluster keeps its current start — but a
             // newline behind it is a hard boundary (GB4): the mark stands
             // alone and starts its own cluster (mirror of
@@ -549,7 +566,7 @@ pub fn last_grapheme_start(s: &str) -> Option<usize> {
 pub fn prev_grapheme_offset(buf: &dyn VimBuffer, offset: usize) -> Option<usize> {
     let mut s = buf.prev_char_offset(offset)?;
     while let Some(c) = buf.char_at(s) {
-        if c == '\u{200D}' || char_display_width(c) == 0 {
+        if is_cluster_continuation(c) {
             // s sits on a continuation char: the cluster starts further left
             // — unless that left neighbor is the newline (hard boundary):
             // the mark stands alone and s IS the cluster start

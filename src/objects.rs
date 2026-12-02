@@ -142,11 +142,47 @@ fn sentence_range(
         }
         o
     };
+    // `findsent`'s forward walk breaks at the first EMPTY line it reaches
+    // (`src/textobject.c`: `c == NUL || (pos.col == 0 && startPS(...))`, and
+    // `startPS(lnum, NUL, FALSE)` tests `*s == NUL`, i.e. a line with no
+    // characters at all), or at the buffer end. So a sentence with no `.!?` in
+    // its own paragraph ends at the paragraph boundary and never reaches a
+    // terminator in a LATER one:
+    //   oracle `Aaa Bbb\n\nCcc. Ddd\n` `0yis` -> reg `Aaa Bbb\n` type V
+    //     (the `.` of "Ccc." is irrelevant — the blank line stops the walk)
+    //   oracle `aaa\n` `0yis` -> reg `aaa` type v (a lone row keeps its break)
+    //   oracle `Aaa\nBbb\n` `0yis` -> reg `Aaa\nBbb` type v (the walk ran off
+    //     the buffer, so the last row's break is never taken)
+    // A whitespace-only row is NOT a boundary, which is why this tests the
+    // line's CONTENT rather than `line_is_blank` (that reports true for an
+    // all-whitespace row): oracle `aaa\n   \nbbb\n` `0yis` -> reg
+    // `aaa\n   \nbbb` type v, i.e. the walk crossed the indented row.
+    // Falling back to `to` (the buffer end when no terminator exists anywhere)
+    // pulled every following paragraph in and appended a newline.
+    let paragraph_tail = |from: usize| -> usize {
+        let mut line = buf.offset_to_line(from);
+        let last = buf.last_line();
+        while line < last {
+            let next = line + 1;
+            if buf.line_start(next) == buf.line_end(next) {
+                return buf.line_start(next);
+            }
+            line = next;
+        }
+        buf.line_end(line)
+    };
     let find_term = |from: usize, to: usize| -> usize {
-        (from..to)
-            .find(|&o| matches!(buf.char_at(o), Some('.' | '!' | '?')))
-            .map(|o| o + buf.char_at(o).map_or(1, |c| c.len_utf8()))
-            .unwrap_or(to)
+        let bound = paragraph_tail(from).min(to).max(from);
+        match (from..bound).find(|&o| matches!(buf.char_at(o), Some('.' | '!' | '?'))) {
+            // NOTE: the line break after an END-OF-LINE terminator is NOT part
+            // of the object range. vim adds it in `current_sent`'s NON-visual
+            // branch only ("include a newline after the sentence, if there is
+            // one", src/textobject.c), i.e. it is operator-mode dependent and
+            // belongs with the sentence promotion in `ops.rs`; visual `visd` on
+            // "Aaa.\nBbb.\n" must yank `Aaa.` (type v), not `Aaa.\n`.
+            Some(o) => o + buf.char_at(o).map_or(1, |c| c.len_utf8()),
+            None => bound,
+        }
     };
     // one PAST the cursor, at the next char boundary — a raw `offset + 1`
     // lands mid-character on a multi-byte cursor char, where
@@ -220,16 +256,24 @@ fn sentence_range(
     // boundary EXCLUDES the gap). `N-as` lands on post-gap positions only:
     // `N-as` end = S_N.start (`2yas` = "…A sentence?  ").
     let count = count.max(1);
+    // The COUNT walk is capped at the sentence's own paragraph tail, because
+    // `findsent_forward` (`src/textobject.c`) calls `findsent(FORWARD, 1)` per
+    // step and that walk BREAKS on the first empty line: once the boundary is
+    // reached there is no further sentence to extend over, so `2is`/`3is` on
+    // `aa\nbb\n\ncc\n` stop at the blank line instead of eating `cc`. Without
+    // the cap `word::next_sentence` ran into the next paragraph (it does not
+    // test paragraph boundaries) and the register swallowed the buffer.
+    let cap = paragraph_tail(start);
     let count_end = if inner {
         let mut end = term_end;
         let mut at_term = true;
         let mut sent = start;
         for _ in 1..count {
             if at_term {
-                sent = word::next_sentence(buf, sent);
+                sent = word::next_sentence(buf, sent).min(cap);
                 end = sent;
             } else {
-                end = find_term(sent, word::next_sentence(buf, sent));
+                end = find_term(sent, word::next_sentence(buf, sent)).min(cap);
             }
             at_term = !at_term;
             if end >= buf.len() {
@@ -244,10 +288,15 @@ fn sentence_range(
         //  " — the gap; B-11's anchored shape stops after "more.")
         let mut sent = start;
         for _ in 1..count {
-            sent = word::next_sentence(buf, sent);
+            if sent >= cap {
+                break;
+            }
+            sent = word::next_sentence(buf, sent).min(cap);
         }
 
-        find_term(sent, word::next_sentence(buf, sent)).min(buf.len())
+        find_term(sent, word::next_sentence(buf, sent))
+            .min(cap)
+            .min(buf.len())
     };
     if !inner {
         // outer (`as`): sentence + TRAILING whitespace, capped at a

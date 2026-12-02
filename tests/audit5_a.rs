@@ -20,7 +20,7 @@
 //! - falsified: **bare numeric count prefilling the `:` range** — vim
 //!   `gg4:yank<CR>` gives `"l1\nl2\nl3\nl4\n` (the count becomes `.,.+3`,
 //!   oracle u8); the engine's `Char(':')` branch prefills `.,.+(n-1)`
-//!   (state.rs from 3705) — consistent, not a bug.
+//!   (`NormalCmd::Ex` in src/state/mod.rs) — consistent, not a bug.
 //! - falsified: **slot selection for the `:s//` empty pattern** — oracle p4/p5:
 //!   after an intervening search, `:s//Q/` uses the **search** pattern
 //!   ('ccc'→'Q aaa'); with no intervention it uses the **replacement** pattern
@@ -42,7 +42,7 @@
 //!   char via String::pop, multibyte-safe.
 //! - falsified: **normal `&`** — vim `:s/a/B/` + `j` + `&` gives [Baa,Baa]
 //!   (oracle u22, `&` = replay on the current line without flags); the engine's
-//!   NormalCmd::RepeatSubstitute (state.rs:5335) behaves the same; the probe
+//!   NormalCmd::RepeatSubstitute (src/state/mod.rs) behaves the same; the probe
 //!   went green and was withdrawn.
 //! - falsified: **`:2,3sort u` is silent when nothing changes** — when the
 //!   sorted range equals the original order vim emits no message (u21 agrees
@@ -127,7 +127,11 @@ fn sort_u_reports_lines_removed() {
 fn substitute_count_zero_is_e939_noop() {
     let mut f = Fixture::new("foo\n");
     ex(&mut f, "s/foo/bar/0");
-    assert_eq!(f.text(), "foo\n", "vim 9.1: count 0 refuses to run, text unchanged");
+    assert_eq!(
+        f.text(),
+        "foo\n",
+        "vim 9.1: count 0 refuses to run, text unchanged"
+    );
     assert!(
         f.host.statuses.iter().any(|s| s.contains("E939")),
         "vim 9.1: E939: Positive count required; actual statuses = {:?}",
@@ -228,7 +232,14 @@ fn substitute_newline_pattern_joins_lines() {
 fn second_address_search_anchors_at_first_address() {
     let mut f = Fixture::at("foo 1\nfoo 2\nfoo 3\n", 0, 0);
     ex(&mut f, "2/foo/y a");
-    let got = f.vim.registers.lock().unwrap().get('a').cloned().map(|r| r.text.clone());
+    let got = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('a')
+        .cloned()
+        .map(|r| r.text.clone());
     assert_eq!(
         got.as_deref(),
         Some("foo 3\n"),
@@ -397,7 +408,11 @@ fn set_ts_over_limit_rejected_e474() {
 fn substitute_count_overflow_is_e1510() {
     let mut f = Fixture::new("a\nb\n");
     ex(&mut f, "s/./b/2147483647");
-    assert_eq!(f.text(), "a\nb\n", "vim 9.1: an out-of-range count refuses to run");
+    assert_eq!(
+        f.text(),
+        "a\nb\n",
+        "vim 9.1: an out-of-range count refuses to run"
+    );
     assert!(
         f.host.statuses.iter().any(|s| s.contains("E1510")),
         "vim 9.1: E1510: Value too large: 2147483647; actual statuses = {:?}",
@@ -420,7 +435,11 @@ fn space_delimited_substitute_is_e146() {
     ex(&mut f, "set noic");
     ex(&mut f, "s/!/Q/");
     ex(&mut f, "s a b");
-    assert_eq!(f.text(), "a b\n", "vim 9.1: the space delimiter is rejected, text unchanged");
+    assert_eq!(
+        f.text(),
+        "a b\n",
+        "vim 9.1: the space delimiter is rejected, text unchanged"
+    );
     assert!(
         f.host.statuses.iter().any(|s| s.contains("E146")),
         "vim 9.1: E146: Regular expressions can't be delimited by letters; \
@@ -441,7 +460,11 @@ fn space_delimited_substitute_is_e146() {
 fn backslash_delimited_substitute_is_e10() {
     let mut f = Fixture::new("foobar\n");
     ex(&mut f, "s\\foo\\bar\\");
-    assert_eq!(f.text(), "foobar\n", "vim 9.1: the \\ delimiter is rejected, text unchanged");
+    assert_eq!(
+        f.text(),
+        "foobar\n",
+        "vim 9.1: the \\ delimiter is rejected, text unchanged"
+    );
     assert!(
         f.host.statuses.iter().any(|s| s.contains("E10:")),
         "vim 9.1: E10: \\ should be followed by /, ? or &; actual statuses = {:?}",
@@ -527,7 +550,14 @@ fn cmdline_ctrl_w_deletes_alnum_word_only() {
 fn huge_yank_count_clamps_silently() {
     let mut f = Fixture::new("l0\nl1\nl2\nl3\nl4\n");
     ex(&mut f, "2y 77777777777777777777");
-    let got = f.vim.registers.lock().unwrap().get('"').cloned().map(|r| r.text.clone());
+    let got = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('"')
+        .cloned()
+        .map(|r| r.text.clone());
     assert_eq!(
         got.as_deref(),
         Some("l1\nl2\nl3\nl4\n"),
@@ -542,7 +572,6 @@ fn huge_yank_count_clamps_silently() {
 }
 
 // (The draft's item 20, "normal `&` unbound", was falsified through the engine:
-// NormalCmd::RepeatSubstitute (state.rs:5335) implements the flagless replay;
+// NormalCmd::RepeatSubstitute (src/state/mod.rs) implements the flagless replay;
 // the probe went green and was withdrawn, the evidence moved into the
 // falsified list.)
-

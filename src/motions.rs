@@ -6,6 +6,7 @@
 //! `cw` acts like `ce`, the column-1 rules) — lives in [`crate::ops`].
 
 use crate::buffer::VimBuffer;
+use crate::mode::Mode;
 use crate::search;
 use crate::state::{Ctx, VimState};
 use crate::word;
@@ -42,7 +43,7 @@ pub enum Motion {
     MatchBracket, // %
     /// Typed `1%`: the file-percentage form. `1G` has the same
     /// absent-vs-typed-1 ambiguity and is rewritten to `gg`; here the
-    /// rewrite lands on this variant (state.rs) — by construction it only
+    /// rewrite lands on this variant (state/mod.rs) — by construction it only
     /// ever carries the typed-`1` spelling, so the percentage formula
     /// computes the 1% line directly (`ceil(total/100)`, matching the
     /// `count*total` formula of the `MatchBracket` count arm at count=1).
@@ -64,7 +65,7 @@ pub enum Motion {
         /// old keys degraded to whole-word `*`/`#`)
         substring: bool,
     }, // * / # / g* / g#
-    /// `go`: jump to byte [count] (1-based; `:h go`, audit B9)
+    /// `go`: jump to byte `count` (1-based; `:h go`, audit B9)
     GoToByte,
     /// `gm`: half a screen row across (`:h gm`, audit B5 — the engine has no
     /// soft wrap, so this is display column `columns/2` of the current line)
@@ -262,20 +263,70 @@ impl Motion {
                     MotionResult::new(o, MotionKind::Exclusive)
                 }
             }
-            // l: count graphemes right, never stepping onto the newline
+            // l / <Space> / <Right>: count graphemes right, never stepping onto
+            // the newline (vim's `nv_right`, src/normal.c). Two shapes the old
+            // arm dropped:
+            //
+            // * OPERATOR PENDING: when the walk cannot finish the count, vim
+            //   sets `oap->inclusive = TRUE` (unless the line is empty) and
+            //   breaks. The cursor stays on the last real character, so the
+            //   span runs THROUGH it: `d6l` on "abcdef" takes all six chars,
+            //   `d3l` on "a\tb" takes the row, `dl` on the final char is
+            //   `x`. Reporting this Exclusive cost one character on every
+            //   `d{N}l`/`y{N}l`/`gU{N}l` overrun (F7, oracle Y02/Y03/W08/P07/
+            //   P08/P10; `d5l` on the same line is Exclusive and agrees).
+            // * VISUAL (vim's `past_line`, i.e. 'selection' != 'old'): `l` may
+            //   land ON the line-end position, which makes the newline part of
+            //   the selection — `vlx` on "a\nb\n" removes the row break. The
+            //   step still cannot leave the line.
             Motion::Right => {
                 let mut o = vim.cursor.offset;
+                // `past_line` is the only way onto the newline position, and
+                // only CHARWISE visual takes it; an operator keeps the cursor
+                // on the last character and widens the span instead. Blockwise
+                // extends a column (`block_cursor_col`) rather than a byte
+                // offset, so it keeps the old clamp.
+                let past_line = matches!(
+                    vim.mode,
+                    Mode::Visual {
+                        kind: crate::mode::VisualKind::Char
+                    }
+                );
+                // did the walk stop with count left over? that is exactly
+                // vim's `inclusive = TRUE` condition
+                let mut stalled = false;
                 for _ in 0..count {
                     let line = buf.offset_to_line(o);
                     let end = buf.line_end(line);
-                    if end == buf.line_start(line) || o >= end {
+                    // already at the line-end position: nothing to step over
+                    if o >= end {
+                        stalled = true;
                         break;
                     }
-                    // `next < end`: never step onto the newline position
                     match crate::buffer::next_grapheme_offset(buf, o) {
-                        Some(next) if next < end => o = next,
-                        _ => break,
+                        // the next grapheme would BE the newline: visual mode
+                        // parks on it (`l` selects the break), an operator and
+                        // a bare `l` both stop one character short
+                        Some(next) if next >= end => {
+                            if past_line {
+                                o = end;
+                            }
+                            stalled = true;
+                            break;
+                        }
+                        Some(next) => o = next,
+                        None => {
+                            stalled = true;
+                            break;
+                        }
                     }
+                }
+                // vim's LINEEMPTY test runs on the cursor's line, and `l` never
+                // crosses a break, so the landing line IS the start line.
+                let line = buf.offset_to_line(vim.cursor.offset);
+                let empty_line = buf.line_end(line) == buf.line_start(line);
+                if stalled && vim.op.is_some() && !empty_line {
+                    return MotionResult::new(o, MotionKind::Inclusive);
                 }
                 if o == vim.cursor.offset {
                     MotionResult::stuck(o)
@@ -318,8 +369,7 @@ impl Motion {
             Motion::LineEnd => {
                 // `count$` ends at the END of the count-th line down (`2$`,
                 // `d2$` cross the newline like vim)
-                let line =
-                    (buf.offset_to_line(vim.cursor.offset) + count - 1).min(buf.line_count() - 1);
+                let line = (buf.offset_to_line(vim.cursor.offset) + count - 1).min(buf.last_line());
                 let end = buf.line_end(line);
                 if end == buf.line_start(line) {
                     // EMPTY line: no last char to be inclusive of. Returning
@@ -351,8 +401,7 @@ impl Motion {
                 // span anchored at line_start). An EMPTY line never enters
                 // the loop (o == end) and takes the exclusive no-op branch,
                 // which keeps `d$`-on-empty-line semantics for `dg_` too.
-                let line =
-                    (buf.offset_to_line(vim.cursor.offset) + count - 1).min(buf.line_count() - 1);
+                let line = (buf.offset_to_line(vim.cursor.offset) + count - 1).min(buf.last_line());
                 let end = buf.line_end(line);
                 let mut o = end;
                 while let Some(prev) = buf.prev_char_offset(o) {
@@ -504,11 +553,11 @@ impl Motion {
             // an explicit `1G` to `first=true` before the count collapses.
             Motion::GoToLine { first } => {
                 let line = if count > 1 {
-                    (count - 1).min(buf.line_count() - 1)
+                    (count - 1).min(buf.last_line())
                 } else if first {
                     0
                 } else {
-                    buf.line_count() - 1
+                    buf.last_line()
                 };
                 MotionResult::new(buf.line_start(line), MotionKind::Linewise)
             }
@@ -965,7 +1014,7 @@ impl Motion {
                     Motion::ScreenMiddle => first.saturating_add(last) / 2,
                     _ => last.saturating_sub(count - 1).max(first),
                 };
-                let line = line.min(buf.line_count() - 1);
+                let line = line.min(buf.last_line());
                 MotionResult::new(buf.line_start(line), MotionKind::Linewise)
             }
             Motion::ScrollHalfDown | Motion::ScrollHalfUp | Motion::PageDown | Motion::PageUp => {
@@ -1041,7 +1090,7 @@ impl Motion {
             Motion::LineDownFirstNonBlank => {
                 let cur = buf.offset_to_line(vim.cursor.offset);
                 let line = cur + count;
-                if line > buf.line_count() - 1 {
+                if line > buf.last_line() {
                     MotionResult::stuck(vim.cursor.offset)
                 } else {
                     MotionResult::new(buf.first_non_blank(line), MotionKind::Linewise)
@@ -1059,7 +1108,7 @@ impl Motion {
             Motion::Underscore => {
                 let cur = buf.offset_to_line(vim.cursor.offset);
                 let line = cur + count - 1;
-                if line > buf.line_count() - 1 {
+                if line > buf.last_line() {
                     MotionResult::stuck(vim.cursor.offset)
                 } else {
                     MotionResult::new(buf.first_non_blank(line), MotionKind::Linewise)

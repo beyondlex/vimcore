@@ -71,7 +71,7 @@ fn line_of(f: &Fixture) -> usize {
 
 // ------------------------------------------------------------- E-A-1 (P2)
 // `:m`/`:move` regression pin (the family was once missing and fell to E492;
-// now implemented by `ex_copymove` in src/cmdline.rs). Sibling line commands
+// now implemented by `ex_copymove` in src/cmdline/mod.rs). Sibling line commands
 // (:d/:y/:j/:sort/:pu/:s) share the same range machinery.
 //
 // oracle (om, typeahead): buf [a,b,c,d], keys `:2m0<CR>…`:
@@ -294,9 +294,11 @@ fn k_mark_command_missing() {
 #[test]
 fn at_register_executes_ex() {
     let mut f = Fixture::new("a\nb\nc\n");
-    f.vim
-        .registers.lock().unwrap()
-        .store_yank(Some('a'), "1,2d\n".into(), vimcore::registers::RegisterKind::Linewise);
+    f.vim.registers.lock().unwrap().store_yank(
+        Some('a'),
+        "1,2d\n".into(),
+        vimcore::registers::RegisterKind::Linewise,
+    );
     ex(&mut f, "@a");
     assert!(
         !f.host.statuses.iter().any(|s| s.contains("E492")),
@@ -477,10 +479,7 @@ fn substitute_report_threshold_is_three() {
         "the substitution itself agrees on both sides"
     );
     assert!(
-        !f.host
-            .statuses
-            .iter()
-            .any(|s| s.contains("substitutions")),
+        !f.host.statuses.iter().any(|s| s.contains("substitutions")),
         "vim 9.1: 2 substitutions ≤ the report threshold, silent (oracle osr2 \
          m=''); actual statuses = {:?}",
         f.host.statuses
@@ -513,10 +512,7 @@ fn delete_reports_fewer_lines() {
         f.host.statuses
     );
     assert!(
-        !f.host
-            .statuses
-            .iter()
-            .any(|s| s.contains("5 fewer lines")),
+        !f.host.statuses.iter().any(|s| s.contains("5 fewer lines")),
         "the net line change is 4 (5 lines → 1 empty line), not the 5 deleted lines"
     );
 }
@@ -529,9 +525,11 @@ fn delete_reports_fewer_lines() {
 #[test]
 fn put_reports_more_lines() {
     let mut f = Fixture::new("a\n");
-    f.vim
-        .registers.lock().unwrap()
-        .store_yank(Some('a'), "x\ny\nz\n".into(), vimcore::registers::RegisterKind::Linewise);
+    f.vim.registers.lock().unwrap().store_yank(
+        Some('a'),
+        "x\ny\nz\n".into(),
+        vimcore::registers::RegisterKind::Linewise,
+    );
     ex(&mut f, "pu a");
     assert!(
         f.host.statuses.iter().any(|s| s.contains("3 more lines")),
@@ -551,17 +549,21 @@ fn put_reports_more_lines() {
 fn yank_reports_lines_yanked() {
     let mut f = Fixture::new("a\nb\nc\nd\n");
     ex(&mut f, "2y 7");
-    let got = f.vim.registers.lock().unwrap().get('"').cloned().map(|r| r.text.clone());
+    let got = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('"')
+        .cloned()
+        .map(|r| r.text.clone());
     assert_eq!(
         got.as_deref(),
         Some("b\nc\nd\n"),
         "the yank range agrees on both sides (count clamped to the buffer end)"
     );
     assert!(
-        f.host
-            .statuses
-            .iter()
-            .any(|s| s.contains("3 lines yanked")),
+        f.host.statuses.iter().any(|s| s.contains("3 lines yanked")),
         "vim 9.1: `:2y 7` reports '3 lines yanked' (oracle oy7a); \
          actual statuses = {:?}",
         f.host.statuses
@@ -635,7 +637,9 @@ fn yank_count_zero_is_e939() {
     );
     assert!(
         f.vim
-            .registers.lock().unwrap()
+            .registers
+            .lock()
+            .unwrap()
             .get('0')
             .map(|r| r.text.is_empty())
             .unwrap_or(true),
@@ -756,7 +760,11 @@ fn marks_listing_header_and_layout() {
 fn dl_prints_surviving_cursor_line_once() {
     let mut f = Fixture::new("a\nb\nc\nd\n");
     ex(&mut f, "1,3dl");
-    assert_eq!(f.text(), "d\n", "after deleting range 1-3 only [d] remains (both sides agree)");
+    assert_eq!(
+        f.text(),
+        "d\n",
+        "after deleting range 1-3 only [d] remains (both sides agree)"
+    );
     assert_eq!(
         f.host.statuses,
         vec!["3 fewer lines".to_owned(), "d$".to_owned()],
@@ -788,7 +796,14 @@ fn global_command_still_e492_recorded_divergence() {
 fn backward_search_address_with_offset() {
     let mut f = Fixture::at("a\nb\nc\n", 2, 0);
     ex(&mut f, "?a?+1y b");
-    let got = f.vim.registers.lock().unwrap().get('b').cloned().map(|r| r.text.clone());
+    let got = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('b')
+        .cloned()
+        .map(|r| r.text.clone());
     assert_eq!(
         got.as_deref(),
         Some("b\n"),
@@ -807,7 +822,11 @@ fn zero_address_delete_removes_first_line() {
         !f.host.statuses.iter().any(|s| s.contains("E16")),
         "oracle od0: `:0d` produces no E16"
     );
-    assert_eq!(f.text(), "b\nc\n", "oracle od0: `:0d` deletes the first line");
+    assert_eq!(
+        f.text(),
+        "b\nc\n",
+        "oracle od0: `:0d` deletes the first line"
+    );
 }
 
 // ------------------------------------------------------------- falsification pin

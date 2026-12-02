@@ -45,14 +45,24 @@ use common::edit;
 // Repro B: buffer "abc\ndef\n", (0,0), keys <C-v> l j v l <C-v> d.
 //   vim (oracle c1a2): 3 columns deleted from each line → "\n\n".
 //   Engine: stale virtual column 1 → "c\nf\n".
-//   (root-cause clue: the `VisualCmd::ToggleKind` arm of `execute_visual_cmd` in src/state.rs does
+//   (root-cause clue: the `VisualCmd::ToggleKind` arm of `execute_visual_cmd` in
+//   src/state/mod.rs does
 //   not clean up block_cursor_col/block_anchor_vcol.)
 #[test]
 fn c1_toggle_kind_keeps_stale_block_virtual_column() {
     let f = edit("abc\nabc\n", 0, 0, &["<C-v>", "l", "v", "l", "<C-v>", "d"]);
     assert_eq!(f.text(), "\nabc\n", "vim 9.1: after the v→C-v transition the block is col 0..3, d deletes the whole line content");
-    let f = edit("abc\ndef\n", 0, 0, &["<C-v>", "l", "j", "v", "l", "<C-v>", "d"]);
-    assert_eq!(f.text(), "\n\n", "vim 9.1: col 0..3 deleted from each of the two lines");
+    let f = edit(
+        "abc\ndef\n",
+        0,
+        0,
+        &["<C-v>", "l", "j", "v", "l", "<C-v>", "d"],
+    );
+    assert_eq!(
+        f.text(),
+        "\n\n",
+        "vim 9.1: col 0..3 deleted from each of the two lines"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -63,7 +73,8 @@ fn c1_toggle_kind_keeps_stale_block_virtual_column() {
 //   zero width on that line, and k coming back restores col 0..4 → "abcd" deleted from each line →
 //   "ef\n\nef\n".
 //   Engine: the Up/Down arms of goto_motion write min(col, landing-line width) back into
-//   block_cursor_col itself (src/state.rs ~1959); col becomes permanently 0 → only 'a' is deleted
+//   block_cursor_col itself (src/state/mod.rs, the motion-apply arms); col becomes
+//   permanently 0 → only 'a' is deleted
 //   from each line → "bcdef\n\nabcdef\n".
 // Repro B (short line): buffer "abcdef\nab\nabcdef\n", (0,0), same keys.
 //   vim (oracle c2c): → "ef\nab\nabcdef\n" (middle-line content preserved).
@@ -77,9 +88,23 @@ fn c2_jk_clamp_destroys_block_width_permanently() {
     // channel artifact — same origin as the sampling trap warned about in this file's header); case
     // B matches the re-verification. Semantic point: curswant is not permanently narrowed by j/k
     // (the old engine wrote min(col, row width) back to bcc, after which even row 0's width could not come back).
-    let f = edit("abcdef\n\nabcdef\n", 0, 0, &["<C-v>", "3", "l", "j", "k", "d"]);
-    assert_eq!(f.text(), "ef\n\nabcdef\n", "vim 9.1: k collapses the selection, block width restored to full at row 0");
-    let f = edit("abcdef\nab\nabcdef\n", 0, 0, &["<C-v>", "3", "l", "j", "k", "d"]);
+    let f = edit(
+        "abcdef\n\nabcdef\n",
+        0,
+        0,
+        &["<C-v>", "3", "l", "j", "k", "d"],
+    );
+    assert_eq!(
+        f.text(),
+        "ef\n\nabcdef\n",
+        "vim 9.1: k collapses the selection, block width restored to full at row 0"
+    );
+    let f = edit(
+        "abcdef\nab\nabcdef\n",
+        0,
+        0,
+        &["<C-v>", "3", "l", "j", "k", "d"],
+    );
     assert_eq!(
         f.text(),
         "ef\nab\nabcdef\n",
@@ -92,12 +117,17 @@ fn c2_jk_clamp_destroys_block_width_permanently() {
 //
 // Repro: buffer "1\n1\n1\n", (0,0), keys <C-v> j j 2 g <C-a>.
 //   vim 9.1 (oracle r11/g5): 3\n5\n7 (line i gets +2*(i+1)).
-//   Engine: SequentialIncrement uses `base + i` (src/state.rs VisualCmd::SequentialIncrement) →
+//   Engine: SequentialIncrement uses `base + i` (src/state/mod.rs
+//   VisualCmd::SequentialIncrement) →
 //   3\n4\n5. With count=1 the two formulas coincide (the K1 probe happened to only exercise count=1).
 #[test]
 fn c3_block_gca_count_multiplies_per_line() {
     let f = edit("1\n1\n1\n", 0, 0, &["<C-v>", "j", "j", "2", "g", "<C-a>"]);
-    assert_eq!(f.text(), "3\n5\n7\n", "vim 9.1: line i gets +count*(i+1) → 3/5/7");
+    assert_eq!(
+        f.text(),
+        "3\n5\n7\n",
+        "vim 9.1: line i gets +count*(i+1) → 3/5/7"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -113,7 +143,11 @@ fn c3_block_gca_count_multiplies_per_line() {
 #[test]
 fn c4_block_gca_ignores_block_columns() {
     let f = edit("x1\nx2\nx3\n", 0, 0, &["<C-v>", "g", "<C-a>"]);
-    assert_eq!(f.text(), "x1\nx2\nx3\n", "vim 9.1: g C-a leaves the buffer alone when no number lies in the block columns");
+    assert_eq!(
+        f.text(),
+        "x1\nx2\nx3\n",
+        "vim 9.1: g C-a leaves the buffer alone when no number lies in the block columns"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -124,14 +158,25 @@ fn c4_block_gca_ignores_block_columns() {
 //   vim 9.1 (oracle f1): one column of indent added to each line → "    ab\n    cd\n", cursor lands
 //   at the first line's start (offset 0), no bell.
 //   Engine: the `_ =>` fallback arm of apply_block_operator only rings the bell for Indent*
-//   (src/state.rs ~2903) → text unchanged + bell.
+//   (src/state/mod.rs, apply_block_operator's `_ =>` fallback) → text unchanged + bell.
 //   For contrast: linewise `Vj>` agrees between engine and vim (r10, cursor at first non-blank).
 #[test]
 fn c5_block_gt_indents_instead_of_bell() {
     let f = edit("ab\ncd\n", 0, 0, &["<C-v>", "j", ">"]);
-    assert_eq!(f.text(), "    ab\n    cd\n", "vim 9.1: block > indents the highlighted lines (et, 4 spaces)");
-    assert_eq!(f.cursor(), 0, "vim 9.1: cursor lands at the first line's start");
-    assert_eq!(f.host.bells, 0, "vim 9.1: a successful indent does not ring the bell");
+    assert_eq!(
+        f.text(),
+        "    ab\n    cd\n",
+        "vim 9.1: block > indents the highlighted lines (et, 4 spaces)"
+    );
+    assert_eq!(
+        f.cursor(),
+        0,
+        "vim 9.1: cursor lands at the first line's start"
+    );
+    assert_eq!(
+        f.host.bells, 0,
+        "vim 9.1: a successful indent does not ring the bell"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -148,12 +193,20 @@ fn c6_block_insert_ignores_count_repeat() {
     let mut f = edit("aa\nbb\n", 0, 0, &["<C-v>", "j", "3", "I"]);
     f.type_text("-");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "---aa\n---bb\n", "vim 9.1: 3I types three copies of the text on each line");
+    assert_eq!(
+        f.text(),
+        "---aa\n---bb\n",
+        "vim 9.1: 3I types three copies of the text on each line"
+    );
 
     let mut f = edit("ab\ncd\n", 0, 0, &["<C-v>", "j", "3", "A"]);
     f.type_text("-");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "a---b\nc---d\n", "vim 9.1: 3A repeats three copies at each line's end");
+    assert_eq!(
+        f.text(),
+        "a---b\nc---d\n",
+        "vim 9.1: 3A repeats three copies at each line's end"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -161,7 +214,8 @@ fn c6_block_insert_ignores_count_repeat() {
 //
 // Repro A: buffer "abcdef\n", (0,0), keys 3 v x.
 //   vim 9.1 (oracle c10): 3v selects 3 characters → "def\n".
-//   Engine: the EnterVisual arm ignores the count (src/state.rs ~3905) → selects 1 character → "bcdef\n".
+//   Engine: the EnterVisual arm ignores the count (src/state/mod.rs, EnterVisual) →
+//   selects 1 character → "bcdef\n".
 // Repro B: buffer "aaa\nbbb\nccc\n", (0,0), 3 V x. vim (oracle c19) deletes 3 lines →
 //   empty buffer; engine deletes 1 line → "bbb\nccc\n".
 // Repro C: buffer "abcdef\nabcdef\n", (0,0), 3 <C-v> x. vim (oracle c20) deletes 3
@@ -175,7 +229,11 @@ fn c7_count_on_visual_entry_selects_count_units() {
     let f = edit("aaa\nbbb\nccc\n", 0, 0, &["3", "V", "x"]);
     assert_eq!(f.text(), "", "vim 9.1: 3V preselects 3 lines");
     let f = edit("abcdef\nabcdef\n", 0, 0, &["3", "<C-v>", "x"]);
-    assert_eq!(f.text(), "def\nabcdef\n", "vim 9.1: 3C-v preselects a 3-column block");
+    assert_eq!(
+        f.text(),
+        "def\nabcdef\n",
+        "vim 9.1: 3C-v preselects a 3-column block"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +247,11 @@ fn c7_count_on_visual_entry_selects_count_units() {
 #[test]
 fn c8_block_x_deletes_block_not_lines() {
     let f = edit("ab\ncd\nef\n", 0, 0, &["<C-v>", "j", "X"]);
-    assert_eq!(f.text(), "b\nd\nef\n", "vim 9.1: in block mode X deletes the block columns (here 1 column)");
+    assert_eq!(
+        f.text(),
+        "b\nd\nef\n",
+        "vim 9.1: in block mode X deletes the block columns (here 1 column)"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -203,7 +265,11 @@ fn c8_block_x_deletes_block_not_lines() {
 #[test]
 fn c9_block_y_yanks_block_not_lines() {
     let f = edit("ab\ncd\nef\n", 0, 0, &["<C-v>", "j", "Y", "j", "P"]);
-    assert_eq!(f.text(), "ab\nacd\ncef\n", "vim 9.1: block Y yanks the rectangle, P puts it back as a block");
+    assert_eq!(
+        f.text(),
+        "ab\nacd\ncef\n",
+        "vim 9.1: block Y yanks the rectangle, P puts it back as a block"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +285,11 @@ fn c10_block_c_keeps_one_line_per_highlighted_line() {
     let mut f = edit("abcd\nefgh\nijkl\n", 0, 0, &["<C-v>", "j", "C"]);
     f.type_text("-");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "-\n-\nijkl\n", "vim 9.1: block C changes per line without collapsing the line count");
+    assert_eq!(
+        f.text(),
+        "-\n-\nijkl\n",
+        "vim 9.1: block C changes per line without collapsing the line count"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -227,7 +297,8 @@ fn c10_block_c_keeps_one_line_per_highlighted_line() {
 //
 // Repro A: buffer "abcdef\n", (0,0), keys l l l v l l l <Esc>.
 //   vim 9.1 (oracle e1): cursor stays at the visual cursor end, offset 5.
-//   Engine: exit_visual unconditionally sets `cursor.offset = lo` (src/state.rs ~2725) → the anchor
+//   Engine: exit_visual unconditionally sets `cursor.offset = lo` (src/state/mod.rs,
+//   exit_visual) → the anchor
 //   column, offset 3.
 // Repro B: buffer "aaa\nbbb\nccc\n", (0,0), V j <Esc>. vim (oracle e3) cursor at
 //   (2,1)=offset 4; engine offset 0.
@@ -237,13 +308,35 @@ fn c10_block_c_keeps_one_line_per_highlighted_line() {
 //   gap is all forward selections.)
 #[test]
 fn c11_esc_keeps_cursor_at_visual_end() {
-    let f = edit("abcdef\n", 0, 0, &["l", "l", "l", "v", "l", "l", "l", "<Esc>"]);
-    assert_eq!(f.cursor(), 5, "vim 9.1: after Esc the cursor stays at the visual cursor end");
+    let f = edit(
+        "abcdef\n",
+        0,
+        0,
+        &["l", "l", "l", "v", "l", "l", "l", "<Esc>"],
+    );
+    assert_eq!(
+        f.cursor(),
+        5,
+        "vim 9.1: after Esc the cursor stays at the visual cursor end"
+    );
     let f = edit("aaa\nbbb\nccc\n", 0, 0, &["V", "j", "<Esc>"]);
-    assert_eq!(f.cursor(), 4, "vim 9.1: forward linewise selection's Esc cursor is on the last line");
-    let f = edit("abcdef\nabcdef\nabcdef\n", 0, 0, &["<C-v>", "j", "j", "<Esc>"]);
+    assert_eq!(
+        f.cursor(),
+        4,
+        "vim 9.1: forward linewise selection's Esc cursor is on the last line"
+    );
+    let f = edit(
+        "abcdef\nabcdef\nabcdef\n",
+        0,
+        0,
+        &["<C-v>", "j", "j", "<Esc>"],
+    );
     // (3,1) 1-based = start of line 3 = offset 14 (the probe draft miscounted the \n)
-    assert_eq!(f.cursor(), 14, "vim 9.1: block selection's Esc cursor is at the last line's start");
+    assert_eq!(
+        f.cursor(),
+        14,
+        "vim 9.1: block selection's Esc cursor is at the last line's start"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -253,13 +346,23 @@ fn c11_esc_keeps_cursor_at_visual_end() {
 // anchored at 3, cursor at 2).
 //   vim 9.1 (oracle r2, sampled in Normal state after Esc): gv puts the cursor back at the original
 //   visual cursor end, offset 2.
-//   Engine: RestoreVisual always sets cursor = floor(hi-1) (src/state.rs ~4840) → offset 3. For
+//   Engine: RestoreVisual always sets cursor = floor(hi-1) (src/state/mod.rs,
+//   RestoreVisual) → offset 3. For
 //   forward selections the two formulas coincide (r1 falsified); the root cause is that last_visual
 //   does not record which end was the cursor at the time.
 #[test]
 fn c12_gv_backward_cursor_returns_to_original_end() {
-    let f = edit("abcdef\n", 0, 0, &["l", "l", "l", "v", "h", "<Esc>", "g", "v"]);
-    assert_eq!(f.cursor(), 2, "vim 9.1: gv restoring a reversed selection lands on the original cursor end, offset 2");
+    let f = edit(
+        "abcdef\n",
+        0,
+        0,
+        &["l", "l", "l", "v", "h", "<Esc>", "g", "v"],
+    );
+    assert_eq!(
+        f.cursor(),
+        2,
+        "vim 9.1: gv restoring a reversed selection lands on the original cursor end, offset 2"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -273,8 +376,17 @@ fn c12_gv_backward_cursor_returns_to_original_end() {
 //   accident) → offset 4.
 #[test]
 fn c13_gv_linewise_restores_cursor_column() {
-    let f = edit("aaa\nbbbb\nccc\n", 0, 0, &["V", "$", "j", "<Esc>", "g", "v"]);
-    assert_eq!(f.cursor(), 7, "vim 9.1: gv restoring a linewise selection keeps the cursor column");
+    let f = edit(
+        "aaa\nbbbb\nccc\n",
+        0,
+        0,
+        &["V", "$", "j", "<Esc>", "g", "v"],
+    );
+    assert_eq!(
+        f.cursor(),
+        7,
+        "vim 9.1: gv restoring a linewise selection keeps the cursor column"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -289,8 +401,16 @@ fn c13_gv_linewise_restores_cursor_column() {
 #[test]
 fn c14_block_lt_moves_cursor_to_first_non_blank() {
     let f = edit("    ab\n    cd\n", 0, 0, &["<C-v>", "j", "<"]);
-    assert_eq!(f.text(), "    ab\n    cd\n", "vim 9.1: block < does not change the text (both sides agree)");
-    assert_eq!(f.cursor(), 4, "vim 9.1: cursor lands at the first line's first non-blank");
+    assert_eq!(
+        f.text(),
+        "    ab\n    cd\n",
+        "vim 9.1: block < does not change the text (both sides agree)"
+    );
+    assert_eq!(
+        f.cursor(),
+        4,
+        "vim 9.1: cursor lands at the first line's first non-blank"
+    );
     assert_eq!(f.host.bells, 0, "vim 9.1: no failure feedback");
 }
 
@@ -314,5 +434,9 @@ fn c14_block_lt_moves_cursor_to_first_non_blank() {
 #[test]
 fn c15_block_columns_count_tab_as_one_cell() {
     let f = edit("\tab\nabcdef\n", 0, 0, &["<C-v>", "l", "j", "d"]);
-    assert_eq!(f.text(), "b\nf\n", "vim 9.1: block edges counted in tabstop virtual columns (block = [0,4])");
+    assert_eq!(
+        f.text(),
+        "b\nf\n",
+        "vim 9.1: block edges counted in tabstop virtual columns (block = [0,4])"
+    );
 }

@@ -15,7 +15,11 @@ mod common;
 use common::{edit, Fixture};
 
 fn buf30() -> String {
-    (1..=30).map(|i| format!("l{i:02}")).collect::<Vec<_>>().join("\n") + "\n"
+    (1..=30)
+        .map(|i| format!("l{i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
 }
 
 #[test]
@@ -23,7 +27,14 @@ fn e_m1_dot_does_not_repeat_ex_command() {
     // oracle (repeat.txt:24-27 + typeahead re-check): `.` does not repeat Ex commands.
     // "aa bb cc" ×2, `.` after :s/b/X/ — the second line is unchanged
     // (the round-30 old pin re-check still holds).
-    let _f = edit("aa bb cc\naa bb cc\n", 0, 0, &["e", "x", "e", "c", "u", "t", "e", " ", "s", "/", "b", "/", "X", "/", "<CR>"]);
+    let _f = edit(
+        "aa bb cc\naa bb cc\n",
+        0,
+        0,
+        &[
+            "e", "x", "e", "c", "u", "t", "e", " ", "s", "/", "b", "/", "X", "/", "<CR>",
+        ],
+    );
     // Run the Ex line directly
     let mut f = Fixture::new("aa bb cc\naa bb cc\n");
     f.feed([":", "s", "/", "b", "/", "X", "/", "<CR>", "."]);
@@ -62,7 +73,11 @@ fn e_m3_gcomma_walks_newer_and_count() {
     g.feed(["4", "G", "x", "9", "G", "x", "1", "4", "G", "x", "g", "g"]);
     g.feed(["2", "g", ";"]);
     // movechangelist(-2): past-end idx 3 → entry[1] = the middle change (PTY4 evidence).
-    assert_eq!(g.line(), 8, "2g; jumps two entries back to the middle change");
+    assert_eq!(
+        g.line(),
+        8,
+        "2g; jumps two entries back to the middle change"
+    );
 }
 
 #[test]
@@ -83,7 +98,11 @@ fn e_m4_go_gd_gdstar_are_jumps() {
     g.feed(["g", "d"]); // → idx 0
     assert_eq!(g.line(), 0, "gd lands on declaration");
     g.feed(["<C-o>"]);
-    assert_eq!(g.line(), 4, "gd IS a jump: C-o returns to gd's origin (clamped last line)");
+    assert_eq!(
+        g.line(),
+        4,
+        "gd IS a jump: C-o returns to gd's origin (clamped last line)"
+    );
 }
 
 #[test]
@@ -118,11 +137,19 @@ fn e_m9_gd_anchor_is_function_start_not_nearest_before() {
     // T1: everything above the brace is non-blank → anchor retreats to line 1 → lands on int x; at line 1
     let t1 = "int x;\none\n{\nint x;\nfoo x mid\n}\nbar x end\n";
     let f = edit(t1, 6, 4, &["g", "d"]);
-    assert_eq!(f.line(), 0, "T1: anchor walks back to line 1, first match wins");
+    assert_eq!(
+        f.line(),
+        0,
+        "T1: anchor walks back to line 1, first match wins"
+    );
     // T2: the blank line stops the backoff → anchor = the brace line → lands on the first foo x after {
     let t2 = "int x;\n\n{\nfoo x\n";
     let g = edit(t2, 3, 4, &["g", "d"]);
-    assert_eq!(g.line(), 3, "T2: blank line stops the backoff at the brace line");
+    assert_eq!(
+        g.line(),
+        3,
+        "T2: blank line stops the backoff at the brace line"
+    );
     // T3: { directly follows the declaration line → anchor retreats to line 1 → lands on int x;
     let t3 = "int x;\n{\nfoo x\n";
     let h = edit(t3, 2, 4, &["g", "d"]);
@@ -143,7 +170,11 @@ fn e_m8_dot_repeats_paste_and_survives_undo() {
     // oracle: `.` repeats p (normal-mode change); u is not a change, . still repeats x afterwards.
     let mut f = Fixture::new("word\n\ntarget\n");
     f.feed(["y", "i", "w", "j", "p", "."]);
-    assert_eq!(f.text(), "word\nwordword\ntarget\n", "dot repeats paste twice total? oracle: 2nd p on same line");
+    assert_eq!(
+        f.text(),
+        "word\nwordword\ntarget\n",
+        "dot repeats paste twice total? oracle: 2nd p on same line"
+    );
     let mut g = Fixture::new("abcdef\n");
     g.feed(["x", "u", "."]);
     assert_eq!(g.text(), "bcdef\n", "u not a change; dot repeats the x");
