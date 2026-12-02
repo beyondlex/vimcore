@@ -4,7 +4,9 @@ A **host-agnostic Vim engine in pure Rust**: mode machine, motions,
 operators, text objects, registers, search, marks, macros, `.` repeat,
 Ex commands. Zero GUI, zero terminal dependencies (runtime deps are only
 `regex` + `unicode-width`), wired into any Rust UI through two host
-traits — gpui, ratatui, or your own ANSI renderer.
+traits — gpui, ratatui, or your own ANSI renderer; the one process the engine
+does spawn is the shell, since `:!` and `:{range}!` run `sh -c` through the
+standard library.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -41,7 +43,7 @@ let mut host = MyHost::default();    // implements VimHost (viewport/clipboard/u
 
 let mut ctx = Ctx { buf: &mut buf, host: &mut host };
 // one key per call; `Key::parse` handles a single keystroke
-// (`vimcore::key::parse_keys("dw")` splits a sequence into keys)
+// (`vimcore::key::parse_key_sequence("dw")` splits a sequence into keys)
 match vim.handle_key(&mut ctx, Key::parse("d")) {
     KeyResult::Consumed => {}  // engine handled it; state and buffer updated
     KeyResult::Unknown => {}   // engine does not want this key; give it back to the host

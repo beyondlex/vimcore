@@ -30,6 +30,28 @@ and the version numbers match `Cargo.toml`.
   `ts=010` → 8, `ts=09` → 9 decimal fallback, `ts=0b101` → 5). Errors quote
   the whole argument like vim (`E487: Argument must be positive: ts-=10`).
   The rc parser routes the same shapes and gained the `inv{name}` spelling.
+- **`VimBuffer::last_line()`** — a provided trait method returning
+  `line_count().saturating_sub(1)`. Twenty-plus engine sites spelled the same
+  subtraction inline, and each of them underflowed on a 0-line buffer (legal
+  for a host that does not honor the TCK's `line_count() >= 1`).
+- **`search::inline_case_flag(pattern) -> Option<bool>`** — vim's inline `\c` /
+  `\C` search flags as a pure function, so a host running its own regex side
+  (preview pane, external highlighter) can derive the case mode the engine
+  will use.
+- **`search::compiled_with(vim, pattern, case_insensitive)`** — the memoized
+  compile with the case mode supplied by the caller instead of read from
+  `'ignorecase'`/`'smartcase'`; this is what lets `:s` share the memo, since
+  its `i`/`I` flags override the options per command.
+- **`search::MAX_COMPILED` (8) and `SearchState::compiled_memo()`** — the
+  compile-memo size limit plus an observability accessor (pattern and case
+  mode per entry, most recent first).
+- **`buffer::is_cluster_continuation(c)`** — the grapheme-tail predicate (zero
+  display width: combining marks, ZWJ). Several modules re-derived it from
+  `unicode-width` independently.
+- **`registers::is_read_valid(name)` / `unset_read_message(name)` /
+  `paste_failure_keeps_visual(name)`** — the three register-name questions the
+  `:put` parse, the failed-paste message and the visual-put mode outcome each
+  asked from their own copy of the same table.
 
 ### Changed
 
@@ -40,6 +62,61 @@ and the version numbers match `Cargo.toml`.
   queue** instead of overwriting it (the field's documented queue invariant —
   an overwrite dropped chars a mapping prefix parked earlier). `None` still
   clears.
+- **A LINWISE register is always newline-terminated** — `Registers::store_ext`
+  now enforces it on the WRITE side. Yanking the last line of a file with no
+  trailing newline used to store `"def"`; vim stores the LINE, so
+  `getreg('"') == "def\n"` with type `V` either way. Every read side had been
+  patching the missing byte back on individually.
+- **`Marks::deleted_marks_log` is bounded** at 1000 batches (vim's
+  `'undolevels'` default; the engine does not model the option). A long session
+  of marked deletes grew it without limit.
+
+### Behavior (2026-12 review pass #4; oracle-evidenced — pins in
+`tests/review_regressions.rs` "round 37", `tests/audit10_ex_put_reg.rs`,
+`tests/audit11_inline_case.rs`)
+
+- **Visual `p`/`P` with an EMPTY register deletes the selection FIRST**, then
+  fails. This overturns the round-4 fix, which claimed the selection survived:
+  `nv_put_opt` retypes the command as `cap->cmdchar = 'd'` and runs
+  `nv_operator` + `do_pending_operator` (under `++msg_silent`) *before*
+  `do_put` ever inspects the register. `Vp` on `aa|bb|cc` leaves `bb|cc`, the
+  delete landing in `""`; `P` deletes into the blackhole (`keep_registers`), so
+  `""` stays empty. An ordinary register reports E353 and ENDS visual mode
+  (`do_put`'s `end:` label clears `VIsual_active`); the file/history specials
+  `"%` `"#` `"/` `".` `":` `"=` bail out earlier through `get_spec_reg`'s plain
+  `return`, so they LEAVE visual mode alive — each with its own E32/E23/E35/
+  E29/E30/E481 (`"=` stays silent). `gv` after either path reselects the
+  CURSOR, not the old span (`do_put` sets `b_op_start = b_op_end = w_cursor`).
+- **Search honours vim's inline `\c` / `\C`** (`:h /string`), which the engine
+  did not implement at all: RE2 rejects the escape, so `/foo\c` never compiled
+  and every search using one silently reported E486. `\c` forces
+  case-insensitive, `\C` forces case-sensitive — both override
+  `'ignorecase'` AND `'smartcase'`, and when both appear `\c` wins in either
+  order (vim ORs them into `regflags` and tests `RF_ICASE` first). The flag
+  bytes stay in the stored pattern and in `@/`, as vim keeps them. Inside a
+  bracket set the escape is not a flag (vim reads a literal `c`); the engine's
+  RE2 dialect errors there instead — part of the search-dialect divergence.
+- **`:put` register parsing** follows vim's READING set (`valid_yank_reg(c,
+  FALSE)`, wider than the writing set `:yank`/`:delete` use): the file/history
+  specials are accepted where the engine used to reject them, `"_` pastes
+  nothing, and an unresolvable register reports vim's own message per name
+  rather than a blanket E353. `last_command` is stored AFTER the command runs,
+  so `:put :` can no longer paste itself into its own line.
+- **`set_visual_range` publishes `'<`/`'>`** (`marks.active_visual`). A host
+  that drags a visual selection produced no live marks, so `:'<,'>d` either
+  reported E20 or deleted a stale range.
+- **`g?` is the ROT13 operator** (`g?{motion}`, `g??`, and visual `g?`). It
+  was missing entirely: the engine stole the `?` for a backwards search and
+  parked in the command line, leaving the buffer untouched. ASCII letters
+  rotate with case preserved; every other character passes through.
+- **`//` repeats the last pattern** instead of searching the empty regex.
+  vim's `do_search` treats a pattern that starts at the delimiter as "use the
+  previous one" (`search.c`: `*pat == search_delim`), so `//` continues to the
+  next match and `//` with no history is E35.
+- **Leaving Visual mode steps off the line terminator.** The cursor can sit
+  past the buffer end in a Block selection; `adjust_cursor_eol` now steps back
+  from the line's terminator rather than the raw offset, so the Normal cursor
+  lands on the last character instead of on the `\n`.
 
 ### Behavior (2026-11 review pass #3, 2026-11-23; PTY-oracle-evidenced, pinned in `tests/review_pass3.rs`)
 
@@ -105,7 +182,7 @@ and the version numbers match `Cargo.toml`.
   the engine used to keep a stale selection and reselect the replaced span.
 - v/V `I`/`A` keep the `.` replay recording (vim replays `[v…, I/A, text, Esc]`
   wholesale), matching the block-mode model (audit D11).
-- `:pu` register arguments parse per CHAR (no panic on `:pu 你好`), reject trailing
+- `:pu` register arguments parse per CHAR (no panic on `:pu <CJK>`), reject trailing
   junk with E488 (`:pu 3x`), and `:{range}put` anchors on the range, not the cursor
   (`:10pu` pastes after line 10 even when the cursor sits above it).
 - `:s!x!y!` treats `!` as the delimiter in the `|` bar-splitting reader too, matching

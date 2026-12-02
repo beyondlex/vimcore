@@ -1,8 +1,47 @@
-//! audit7_b: differential fuzz runner for domain B of the sixth independent
+//! audit7_diff: differential fuzz runner for domain B of the sixth independent
 //! audit round (motions/operators/visual × random key sequences vs `/usr/bin/vim`
-//! measured output). `#[ignore]`, used for discovering new bugs, not run by
-//! default; shapes it catches get converted into targeted assertions in
-//! separate files (e.g. `audit8_a.rs`).
+//! measured output). Formerly `tests/audit7_b.rs`, an `#[ignore]`d test target;
+//! moved out of `tests/` because an ignored target is dead weight in the test
+//! tree (it costs a compile slot in every suite run and never runs). It is a
+//! bug-discovery tool, not a regression gate: shapes it catches get converted
+//! into targeted assertions in separate files (e.g. `tests/audit8_a.rs`).
+//!
+//! Like the old `#[ignore]`d test, `main` reports mismatches on stderr and
+//! always exits 0 — a fuzz run is triage material, not a pass/fail assertion.
+//!
+//! # Running it
+//!
+//! Standalone, against the rlib `cargo build` already produced (no Cargo.toml
+//! change needed; run from the repo root):
+//!
+//! ```sh
+//! cargo build                              # refreshes target/debug/deps
+//! RLIB=$(ls -t target/debug/deps/libvimcore-*.rlib | head -1)
+//! rustc --edition 2021 -O -o /tmp/audit7_diff tools/audit7_diff.rs \
+//!     --extern vimcore="$RLIB" -L target/debug/deps
+//! /tmp/audit7_diff
+//! ```
+//!
+//! Or wire it up as an example (needs the `[[example]]` stanza below in
+//! Cargo.toml, then `cargo run --release --example audit7_diff`):
+//!
+//! ```toml
+//! [[example]]
+//! name = "audit7_diff"
+//! path = "tools/audit7_diff.rs"
+//! ```
+//!
+//! The runner shells out to `/usr/bin/vim` (the behavioral oracle) and writes
+//! per-case scratch files under `/tmp`; a single pass spawns up to 200 vims, so
+//! the `-O` build above is worth it. vim's screen output lands on this
+//! process's stdout (the oracle command does not capture it), so redirect it:
+//!
+//! ```sh
+//! /tmp/audit7_diff >/dev/null 2>/tmp/audit7_diff.txt   # mismatches are on stderr
+//! ```
+//!
+//! Each case costs the watchdog's 8s join even when vim exits early, so a full
+//! pass is slow by design — same as the `#[ignore]`d test it came from.
 //!
 //! Sampling discipline aligned on both sides: the vim side runs fully through
 //! typeahead (`:set binary` → `:w!` → `writefile(line2byte+col-1)` → `:qa!`,
@@ -17,6 +56,9 @@
 //! to avoid losing characters through the "host text channel" and producing
 //! false positives.
 
+// The shared harness lives in the test tree; reach it by path so this file can
+// be compiled outside Cargo (see "Running it" above).
+#[path = "../tests/common/mod.rs"]
 mod common;
 
 use common::Fixture;
@@ -276,17 +318,14 @@ fn engine_run(initial: &str, tokens: &[String]) -> (String, usize) {
     let mut f = Fixture::new(initial);
     // align options with vim defaults to reduce false positives
     f.feed([
-        ":",
-        "s", "e", "t", " ", "t", "s", "=", "8", " ", "s", "w", "=", "8", " ", "n", "o", "e", "t",
-        "<CR>",
+        ":", "s", "e", "t", " ", "t", "s", "=", "8", " ", "s", "w", "=", "8", " ", "n", "o", "e",
+        "t", "<CR>",
     ]);
     f.feed(engine_tokens(tokens).iter().map(|s| s.as_str()));
     (f.text(), f.cursor())
 }
 
-#[test]
-#[ignore = "differential fuzz: for discovering new bugs"]
-fn diff_fuzz() {
+fn main() {
     let samples: Vec<&str> = vec![
         "abc def ghi\njkl mno\n",
         "abc def\n\nghi jkl\n",

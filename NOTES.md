@@ -16,6 +16,188 @@ the other rounds use the commit of the corresponding round). This file
 keeps a summary section per round (round / findings / fixes / key
 points); the per-item evidence lives in git history.
 
+## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #4 (2026-12-02, four parallel audits + oracle re-verification; regression pins in `tests/bughunt_arch_probe.rs`, `tests/audit1{0,1,2}_*.rs`, `tests/review_regressions.rs`)
+
+Four parallel workstreams (`:put`/registers, search/`%`/perf, objects/
+operators, architecture/DRY) plus an oracle re-verification pass. **The
+measurement lesson of this round is the opposite of pass #3's: the
+`-s`/`--cmd` typeahead channel silently LIEs about whitespace.** A probe
+reported `dg_` on `"  ab  cd  \n"` keeping four spaces; the PTY channel and
+`-c normal!` both return two. The difference was the harness: the key file
+was written by `printf`, and a trailing space swallowed into the next
+argument. Every whitespace-width assertion in this round is now read from
+the written file (`od`/`repr`), never from an echoed column.
+
+**Oracle workbooks were kept in `/tmp` and are gone**; `tests/
+bughunt_arch_probe.rs` is the durable record of the probes, and each item
+below names the case ids it was measured with.
+
+### The big one: the operator span had a fabricated rule
+
+`span_from_motion` carried a "vim's exclusive rule 3" (`:h exclusive`) that
+moved an INCLUSIVE span's start to the line's first non-blank. It was added
+for audit5 B-12 (`dg_` on `"  ab  cd  \n"` keeps the leading blanks). Three
+things were wrong:
+
+- `:h exclusive` has exactly **two** rules, both about an exclusive end in
+  column 1. There is no third rule and no start adjustment anywhere in vim's
+  `do_pending_operator` (src/ops.c:4277-4300 is the end adjustment, not a
+  start one).
+- B-12's shape is vim's **cursor**, not vim's span: after reading a file vim
+  runs `beginline(BL_WHITE | BL_FIX)` (src/fileio.c:2636), so the cursor is
+  already on the first non-blank and `dg_` starts at col 3. Measured: a
+  freshly opened `"  ab  cd  \n` reports `col(".") == 3`.
+- From an explicit column 1 the rule mispredicts. Oracle (PTY + `-c normal!`
+  agree): `0dg_` on `"  ab  cd  \n"` -> b`"  \n"`, `0d$` on `"  abcd\n"` ->
+  b`"\n"`, `0d4l` -> b`"cd\n"`. The leading blanks DO get deleted.
+
+The rule is removed; B-12 is re-pinned as `b12_...` with `Fixture::at(.., 0,
+2)` (the cursor, where the rule belongs) and `b12b_...` pins the col-1
+shapes. **Integrator note: a host that models "vim opened this file" must
+place the cursor on the first non-blank of line 1** — the engine no longer
+compensates. Divergence #78.
+
+### Semantics fixed (each pinned, oracle-evidenced)
+
+- **F1 — visual `p`/`P` with an empty register deletes the selection first**
+  (src/normal.c `nv_put_opt`: `cap->cmdchar = 'd'; nv_operator(...)` before
+  `do_put` reports E353). The engine early-returned, leaving the buffer
+  untouched AND still in Visual mode. **This OVERTURNS round-4 fix #7**
+  ("vim E353 and the selection stays intact"), which was measured through the
+  unreliable channel; `tests/parity_round4.rs:270` and the comment at
+  `src/state/mod.rs` `visual_put_empty_aftermath` are corrected. `Vp` on
+  `aa\nbb\ncc\n` -> `bb\ncc\n` with reg `aa\n`; `Vp.` and `Vp..` chain
+  through the dot-repeat record; `V"#px` beeps and keeps the selection
+  (`keep_registers` is the engine's own path and stays). PTY-verified.
+- **F7 — `Motion::Right` under an operator** (src/normal.c `nv_right`: when
+  the walk cannot finish the count and `!LINEEMPTY`, vim sets
+  `oap->inclusive = TRUE`). The engine always reported Exclusive and never
+  landed on the newline, so every overrun lost one character: `d6l` on
+  `abcdef` gave `f\nghi\n` instead of `\nghi\n`; `y6l` yanked 5 chars;
+  `gU6l` left the `f`. Now inclusive-to-line-end, which also makes the
+  stuck-`dl` special case in the operator path dead code — removed.
+- **F11 (part of F7) — visual `l` may land ON the line-end position**
+  (vim's `past_line = VIsual_active && *p_sel != 'o'`; `'selection'` defaults
+  to `inclusive` and the engine models no other value). `vlx` on `a\nb\n`
+  joins the rows (reg `a\n`), `4vx` on `ab\ncd\n` -> `cd\n`. Because the
+  cursor can now sit on a newline, `exit_visual` gained vim's
+  `adjust_cursor_eol()` (src/ops.c:2030) — vim saves `'<`/`'>`/`gv` FIRST and
+  only then steps the cursor off the NUL, which is why audit3 C11's pin
+  (Esc leaves the cursor at 1:6, not 1:7) still holds.
+- **F7b — a word operator at the last character of the buffer**
+  (`fwd_word` FAILs, but `nv_wordcmd` only cancels when `op_type == OP_NOP`;
+  `LT_POS` then holds and `adjust_cursor` steps back one char inclusive).
+  `dw` on `a\n` deleted nothing; it now deletes `a`. Oracle: `dw`@1,1 ->
+  b`"\n"` reg `a`; `dw`@2,2 on `ab\ncd\n` -> b`"ab\nc\n"` reg `d`; `d2w` on
+  `a b\n` -> b`"\n"` reg `a b`.
+- **F4 — sentence objects stopped falling past the paragraph**
+  (`objects::find_term` used `.unwrap_or(to)` with `to` = buffer end, so a
+  sentence with no `.!?` swallowed every later paragraph and appended a
+  newline). Now bounded by vim's `findsent` break at the first BLANK line,
+  and a terminator that ends its line takes the break (exclusive end at the
+  next line start -> `do_pending_operator` makes it linewise). Pins: `dis` on
+  `aaa\n` -> reg `aaa` charwise (was `aaa\n`); `0yis` on `Aaa Bbb\n\nCcc.
+  Ddd\n` -> reg `Aaa Bbb\n` linewise.
+- **Inline search case flags `\c`/`\C`** — a real gap, not a divergence: RE2
+  rejects `\c`, so `/foo\c` reported E486 for a pattern vim matches.
+  `search::inline_case_flag` scans the pattern skipping escape PAIRS (`\\c`
+  is not a flag) and bracket SETS (`[x\c]` is not a flag); the rule from vim
+  src/regexp_nfa.c:2402-2408 + 7465-7469 is that both flags OR into the
+  pattern-wide state and the matcher tests `RF_ICASE` first, so **`\c` wins
+  in either order** and overrides both `'ignorecase'` and `'smartcase'`. Wired
+  into the single `builder()` funnel, so prompt search, `n`/`N`, hlsearch,
+  `:g`, `:s`, `*`/`#` all get it and the compile memo key stays a pure
+  function of the raw pattern. 9 pins in `tests/audit11_inline_case.rs`.
+- **F12/F13** (landed earlier this pass, see CHANGELOG): a linewise register
+  taken from a line with no trailing newline is newline-terminated on store;
+  `set_visual_range` publishes `'<`/`'>` so a host drag-select is visible to
+  `:'<,'>`.
+
+### DRY / architecture
+
+- `cmdline/substitute.rs` had two verbatim copies of the `search::compile` +
+  `i`/`I` block; both are now one `substitute_regex()` that routes through
+  `search::compiled_with`, so `:s` hits the compile memo too.
+- New small components, all extracted from repeated call sites:
+  `VimBuffer::last_line()`, `buffer::is_cluster_continuation`, three
+  `registers::*` helpers, `search::compiled_with`.
+- `Marks::deleted_marks_log` was unbounded — a long session appended forever.
+  Capped at `MAX_DELETED_MARK_BATCHES = 1000` (vim's is `&undolevels`,
+  measured 1000 by appending deletes until it stopped growing).
+
+### Still open (pinned with `#[ignore]` in `tests/bughunt_arch_probe.rs`)
+
+- **F2** `'[`/`']` are never seeded on load (fileio.c:2641-2644 sets
+  `b_op_start`/`b_op_end` after a read). This needs a public buffer-load
+  hook on `VimState`; the engine currently has no "a file was read" event at
+  all, so `d`]`/`` `] `` report E20 on a freshly opened buffer.
+- **F6** the whole `:map`/`:noremap`/`:unmap`/`:abbrev` family reports E492;
+  mappings exist only through the rc file (`src/config.rs`).
+- ~~**F9** `g?`~~ — LANDED: `Operator::Rot13` (normal/visual/block, `g??`
+  doubling), ASCII-only with case preserved. Only the column-0 non-moving
+  shape remains (divergence #81).
+
+### Performance
+
+`search::compiled_with` memoizes compiled patterns (`MAX_COMPILED` bound,
+`compiled_memo()` for introspection) and now serves `:s` as well as `/`.
+
+### Known divergences (continuing the global numbering)
+
+78. **The cursor after opening a file**: vim's read path leaves it on the
+    first non-blank of line 1 (src/fileio.c `beginline(BL_WHITE | BL_FIX)`,
+    measured `col(".") == 3` on `"  ab  cd  \n`); the engine has no buffer-load
+    event and starts at offset 0. Hosts must place the cursor themselves —
+    pass #4 removed the operator-side compensation that used to hide this.
+79. **`'[`/`']` are unset until the first operator** (F2): vim seeds them to the
+    read range on load, so `` `] ``/`` d`] `` work in a fresh session. The engine
+    reports E20 until some operator has run.
+80. **No `:map`/`:noremap`/`:unmap`/`:abbrev` family** (F6): every one reports
+    E492; mappings exist only via the rc file (`src/config.rs`). Deliberate —
+    the engine owns no user-mapping store at runtime.
+81. **`g?` at column 0 with a non-moving motion** (narrow, after F9 landed):
+    vim's `op_tilde` rewrites `start..=end` AFTER `do_pending_operator`'s
+    exclusive end adjustment, so `g?0` / `gu0` / `gU0` at 1:1 still touch one
+    char. The engine reads the raw exclusive span (empty here) and no-ops.
+82. **Inline `\c`/`\C` inside a bracket set**: vim applies a `\c` anywhere in the
+    pattern, including inside `[...]`, to the WHOLE pattern. The engine reads the
+    flag there (it is not a regexp escape), but RE2's own case handling inside the
+    class is what actually applies, so a class like `[A-\cc]` may differ. Extremely
+    rare; the common `\c`/`\C` suffix forms are exact.
+83. **`\v`/`\V`/`\M`/`\m` magic switches remain unsupported** (unchanged family of
+    divergence #1); a pattern using them compiles as RE2 syntax or fails.
+84. **`gn`/`gN` and visual `%` remain simplified** (unchanged from pass #3): the
+    engine selects the match, but the search-offset interaction (`s`/`S` offsets
+    after `gn`) and the `%`-wrap bell are not modelled.
+85. **`20%` counts lines, not bytes**: same shape as the pass #3 note, unchanged —
+    vim's `GetFIndexInBuffer` byte-percent is not modelled.
+86. **bell-on-failed-put is a house convention**: vim 9.1 does NOT ring for the
+    E353 `p` case (PTY measured), while the engine's `note_bell` does, and
+    `tests/audit6_c.rs` pins it. KEPT deliberately: it is the only audible feedback
+    the engine's `belloff`/`errorbells` subset gives for a silent no-op. Recorded so
+    nobody "fixes" it toward vim by accident.
+87. **Sentence text objects: mode-dependent trailing break** (F4b): vim's
+    `current_sent` includes the break after an EOL-terminated sentence only on
+    the OPERATOR path (`incl()` inside the non-visual `else`), and
+    `do_pending_operator` then promotes it linewise. `yis`/`dis` give `Aaa.\n`
+    type `V`; `vis`/`vas` do not. The engine's `sentence_range` cannot see the
+    mode, so it returns the charwise shape for both.
+88. **`as` counts TWICE as many sentences as `is`**: vim's outer object asks
+    `find_paragraph`-style `ncount = count * 2`, so `2yas`/`3yas` cross the
+    paragraph tail; the engine stops at the first boundary.
+89. **Sentence terminator acceptance is narrower in vim**: a `.`/`!`/`?` only
+    ends a sentence when followed (past any `)]"'`) by blank or EOL
+    (`findsent`), so `yis` on `x.y z` gives `x.` in the engine vs `x.y z` in
+    vim; section/`^L` handling is not modelled either.
+90. **Block operators resolve from a stale row start** (pre-existing, not F9):
+    `<C-v>jlg~` on `ab cd\nef gh` gives `Ab cd/EF gh` where vim gives
+    `AB cd/EF gh` — the block column start is read before the first row's edit.
+`tests/perf_scan_pins.rs` pins the `%` scan behaviour that the memoization
+and the line-scan work depend on; `src/search.rs` keeps its note that a
+per-line hlsearch rescan measured ~20,000x slower than the whole-buffer one,
+and `hlsearch_live_update(false)` + `refresh_highlights` remains the
+sanctioned host escape, so no change was made there.
+
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-11 review pass #3 (2026-11-23, three parallel audits + oracle re-verification + fixes; regression pins in `tests/review_pass3.rs`)
 
 Three parallel read-only audits (architecture/DRY, editing core, key
@@ -359,8 +541,10 @@ surface, pinning messages/text/cursor on both sides. Full
 `cargo test --no-fail-fast`: **1127 cases (1063 non-`#[ignore]` + 64
 open-item/tool probes) with 0 failures** (an actual counted number, not
 the exit code of `| grep`). The sibling
-`tests/audit7_b.rs` (the round-6 area-B motion/operator/visual
-differential fuzz runner, `#[ignore]`, its two-sided sampling discipline
+`tools/audit7_diff.rs` (the round-6 area-B motion/operator/visual
+differential fuzz runner, born as the `#[ignore]`d target
+`tests/audit7_b.rs` and moved out of `tests/` in the 2026-12 pass #4 review,
+its two-sided sampling discipline
 written in the file header) landed in the same batch — closing out it was
 itself fixed in two places: the oracle side's `\<C-v>` notation switched to
 raw bytes, the engine side's multi-character tokens switched to per-character
@@ -405,13 +589,13 @@ Fixes (A-1…A-6 + the insert-indent group, all verified against 9.1):
   `ts=6`).
 - **vim's `\<C-x>` notation does not expand inside `-s {scriptin}`**: the
   script file is a raw keystream, so `\<C-v>` is eaten as six ordinary
-  characters (`audit7_b`'s oracle side was written that way, which produced
+  characters (`audit7_diff`'s oracle side was written that way, which produced
   a field of false positives across "block visual" and visual `gU` — the
   `\t`, `-- INSERT --`, `Error reading input` in vim's output are its
   autopsy report). Control keys must be raw bytes; arrow keys still need
   expect PTY.
 - **Both sides of a differential must use the same key granularity**:
-  `audit7_b`'s generator emitted multi-character tokens
+  `audit7_diff`'s generator emitted multi-character tokens
   (`gg`/`ge`/`aw`/`iW`); vim consumes them character by character as a
   keystream, while the engine side's `Fixture::feed` goes through
   `Key::parse` — `Key::parse("aw")` yields `KeyKind::Named("aw")`, and an
@@ -1057,10 +1241,11 @@ pass); updated to the corrected invariant.
 ### Disproven during review, no change needed (saves a re-check next round)
 
 - **`:set ts/sw=4` not vim's factory values** (ts=8/sw=8): a deliberate
-  editor-friendly default (aligned in two places, options.rs `Default` +
-  `VALUE_DEFAULTS`, with `ts&` resetting consistently); `>>` on `\t` indentation
-  yielding 8 spaces is self-consistent with the engine's own default. Documented
-  divergence surface (same family as divergence #2).
+  editor-friendly default. `:set ts&`/`:set all&` derive from `Default`, so the
+  value cannot drift the way the old hand-copied `VALUE_DEFAULTS` table could;
+  `>>` on `\t` indentation yielding 8 spaces is self-consistent with the
+  engine's own default. Documented divergence surface (same family as
+  divergence #2).
 - **`prev_paragraph` not checking line 0**: the `line_start(0)` fallback is
   value-for-value identical to "stop on it if line 0 is empty", not a bug.
 - **`:sort u` deduplicating before reversing**: the `!` flag means "reverse the
@@ -2930,7 +3115,7 @@ comparison).
 | 4 | **Phantom undo groups**: `x`/`X` on an empty line, `J` at EOF, `i<Esc>`, `p` with an empty register, `r<Esc>` each consumed one `u` | vim probe (undo-count method): none of these no-ops build an undo entry. Fixed to lazy groups: `open_undo_group` only records the id; the three `edit_*` funnels call `begin_undo_group` only before the first real edit (cursor still at the pre-edit position) |
 | 5 | **Empty span polluted the register**: `dw` at buffer/line end wrote an empty string into `"-` | vim probe: `ci(` on `()` leaves unnamed unchanged. `delete_span`/`yank_span` return directly for an empty charwise span |
 | 6 | **`<C-a>` broke hex/octal/binary**: `0x1f`+1 → `2x1f` | vim nrformats defaults bin,octal,hex: `007`+2=`011`, `077`+3=`0102`, `0x1f`+2=`0x21`, `0XAB`+1=`0XAC`, `0b101`+2=`0b111`, `0x10`-1=`0x0f` (zero-padded width), `010`-1=`007`. Prefix case preserved; decimal not zero-padded (`0099`+2=`101`, same in vim); a negative sign folds in directly (`ab-99` → `ab-98`, same in vim) |
-| 7 | **Visual `p` with an empty register deleted the selection but didn't paste** | vim E353 and the selection stays intact. Now it beeps and keeps the selection; normal `p` with an empty register also beeps (was silent before) |
+| 7 | **Visual `p` with an empty register deleted the selection but didn't paste** | ~~vim E353 and the selection stays intact. Now it beeps and keeps the selection~~ — **VOID, re-measured in 2026-12 pass #4**: vim deletes the selection FIRST (src/normal.c `nv_put_opt` runs the delete as a `d` operator, then `do_put` reports E353), so the selection is gone and the mode returns to normal. The original reading came from a channel that mishandled the probe's own keystream. See pass #4 F1; `tests/parity_round4.rs` and `tests/bughunt_arch_probe.rs` carry the corrected pins. Normal `p` with an empty register beeps, which still holds. |
 | 8 | **Block-insert session offset drift** (fuzz caught a host slice panic): a page key during the session moved the typing point to another line, and the replication offset landed mid-character | Two-layer fix: block sessions in insert mode block vertical motion (vim allows it and extends block semantics, which this engine does not model — rejected with a beep); `BlockInsert` now records the typed line's line number + line length, shifts by exact per-line-length increments, and BS retroactively shrinks the replicated text |
 | 9 | **Cursor landed on a phantom position**: `w` on a word line landed at len (past the last character) | vim probe `wx` on "abc" deletes c. `clamp_cursor` unified to "if the line has content, land on the last character"; host click/drag, undo restore, and g;/C-o/'' entries all route through it. Accompanying: the clamp at the end of `apply` only applies to block cursors (after cw/cc enters insert the line-end offset is legal, and `viwc`'s `.` replay depends on it) |
 
@@ -3083,7 +3268,7 @@ for oracle evidence, then changed the engine.
     `ignored` collection (the same trade-off as IdeaVim). (`:sort` was implemented in
     Round 23: `ex_sort`, incl. E475/numeric sort/`u` dedup/`!` reversal.) The
     `:copy`/`:move` family (`:t`/`:co`/`:m`) is now implemented by `ex_copymove`
-    (`src/cmdline.rs`); its oracle pins are the regression tests
+    (`src/cmdline/mod.rs`); its oracle pins are the regression tests
     `copy_command`/`move_command`/
     `move_cursor_lands_on_moved_line_first_non_blank` in `tests/audit6_a.rs`.
 13. **`""yy` lands in `"0`**: `""` is the unnamed register, so a yank must write `"0`,

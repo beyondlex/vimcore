@@ -16,18 +16,18 @@
 I18N_PLAN.md                          # four-repo migration handbook, deliberately kept in Chinese; excluded from the crate via Cargo.toml `exclude`
 NOTES.md                              # vim 9.1 oracle audit ledger; CJK is the probed subject in behavior tables (`中文abc` x `w`/`dw`/`diw`, display-column padding)
 
-src/cmdline.rs                        # `:'中d` must not split mid-char; `:ce`/`:le`/`:ri` pad by DISPLAY width (CJK counts 2)
+src/cmdline/mod.rs                    # `:'中d` must not split mid-char; `:ce`/`:le`/`:ri` pad by DISPLAY width (CJK counts 2)
 src/insert_mode.rs                    # Tab at display column on a `中文` line (expandtab ts=4): pads by display width, not byte column
 src/motions.rs                        # `$`/`g_` must not land inside a wide last char (`中文` + `$` sits on 文)
 src/objects.rs                        # sentence object anchoring across CJK prose (`dis` on "Hi. 你好 ok")
 src/ops.rs                            # last line without a trailing newline -- end-1 sits inside `中`; `gJ` swaps `\n` for a space
-src/state.rs                          # marks must not strand mid-`中` after `gJ` swaps the newline for a space
+src/state/mod.rs                      # marks must not strand mid-`中` after `gJ` swaps the newline for a space
 src/tck.rs                            # reference buffer: trailing multibyte insertion, CJK + combining-mark fixtures
 
 tests/audit2_scratch.rs               # `~` case toggle on `中`: cursor must stay on the wide char (display col 2)
 tests/audit5_b.rs                     # `f`/`t`/`;` column semantics with a CJK search target (`f最;`)
 tests/audit6_a.rs                     # `:le 8` padding on a `中文` line: display width, verified with `:w!` + od
-tests/audit7_b.rs                     # mixed CJK/ASCII multiline buffer for Ex-command range probes
+tests/audit10_ex_put_reg.rs           # `:put 中` — E488 must name the trailing char (wide, not a byte)
 tests/audit8_a.rs                     # `*` word search on a CJK word (`中文 中文`)
 tests/audit9_b.rs                     # blockwise visual `<C-v> j l x` over wide chars: `l` advances 2 cells
 tests/audit_probe.rs                  # `:ce 10` centering on CJK: padding by display width
@@ -65,3 +65,5 @@ tests/probe_round35.rs                # `vl<Esc>:marks` on a `中文缓冲`: the
 tests/readonly_pipeline.rs            # read-only pipeline over a CJK multiline buffer (`refresh_highlights_ro`)
 tests/review_regressions.rs           # `$`/`g_` used to return line_end-1 bytes, which is INSIDE 文
 tests/scratch_b.rs                    # `r-` replacing a wide char: one replacement unit, not one byte
+
+tools/audit7_diff.rs                  # differential-fuzz sample corpus needs a wide-char line to exercise display-column motion

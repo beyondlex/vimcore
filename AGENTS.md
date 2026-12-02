@@ -32,7 +32,7 @@ and what not to do.
 | Join/case/indent | `src/ops.c` `do_join()` / `do_tilde` etc. |
 | Put and registers (linewise/blockwise, the unnamed-register asymmetry of `"A` append) | `src/register.c` |
 | Insert-mode control keys (C-t/d/y/e/w/u, C-r, 0<C-d>) | `src/edit.c` main switch of `insert()` (direct dispatch for `case Ctrl_W` etc.; backspace semantics live in the mode parameter of `ins_bs(c, BACKSPACE_WORD/LINE)`) |
-| The `:s` replacement side (`\u`/`&`/`~` special chars) | `src/ex_cmds.c` `do_sub()` and the regsub logic |
+| The `:s` replacement side (`\u`/`&`/`~` special chars) | `src/ex_cmds.c` `ex_substitute()`; the replacement side itself is `src/regexp.c` `vim_regsub_both()` |
 | `:set` | `src/option.c` / `optionstr.c` |
 | marks/changelist/jumplist | `src/mark.c` |
 | Command-line editing and history (the `<Up>` prefix match) | `src/cmdhist.c` |
@@ -49,7 +49,7 @@ stance on that option (see the known-divergence ledger in NOTES.md).
 
 ## Porting testdir behavior tests (the highest-value audit material)
 
-- Location: `~/code/github/vim/src/testdir/test_*.vim` (318 files).
+- Location: `~/code/github/vim/src/testdir/test_*.vim` (307 files at v9.1.1752).
   The most relevant: `test_textobjects.vim`, `test_registers.vim`,
   `test_search.vim`, `test_put.vim`, `test_visual.vim`,
   `test_blockedit.vim`, `test_normal.vim`, `test_cmdline.vim`,
