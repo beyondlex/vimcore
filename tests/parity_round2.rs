@@ -375,7 +375,7 @@ fn yank_register_roundtrip_intact() {
     f.feed(["y", "y"]);
     assert_eq!(
         f.vim.registers.lock().unwrap().get(YANK).map(|r| r.text.clone()),
-        Some("hello".into())
+        Some("hello\n".into())
     );
     assert_eq!(
         f.vim.registers.lock().unwrap().get(CLIPBOARD),
