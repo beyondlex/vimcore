@@ -459,7 +459,16 @@ fn ensure_cached_matches(vim: &mut VimState, buf: &dyn VimBuffer, pattern: &str)
     vim.search.last_matches = matches;
 }
 
-/// Find all matches of `pattern`, with a limit guard on pathological input.
+/// How many match ranges are handed to the host for rendering. A pathological
+/// pattern (`/a` on a huge file) can match millions of times; highlighting is
+/// cosmetic past a few thousand, so the published set is capped. NAVIGATION is
+/// NOT capped: `n`/`N`/`gn` and the `*` word search index into the full list,
+/// and a cap there made them wrap early on buffers with more matches than the
+/// cap.
+pub const MAX_PUBLISHED_HIGHLIGHTS: usize = 10_000;
+
+/// Find all matches of `pattern` (unbounded — see
+/// [`MAX_PUBLISHED_HIGHLIGHTS`] for the render-side cap).
 pub fn all_matches(vim: &VimState, buf: &dyn VimBuffer, pattern: &str) -> Vec<Range<usize>> {
     let Ok(re) = compiled(vim, pattern) else {
         return Vec::new();
@@ -481,8 +490,28 @@ pub fn all_matches(vim: &VimState, buf: &dyn VimBuffer, pattern: &str) -> Vec<Ra
             !(m.is_empty() && ends_with_newline && m.start() == len)
         })
         .map(|m| m.start()..m.end())
-        .take(10_000)
         .collect()
+}
+
+/// The prefixes of `matches` to publish for rendering, capped at
+/// [`MAX_PUBLISHED_HIGHLIGHTS`]. When `current` is past the cap its range is
+/// swapped INTO the published slice so the host can still mark it — otherwise
+/// a wrapping `n` onto a far match would publish a set that excludes the
+/// cursor's own highlight.
+pub fn published_highlights<'a>(
+    matches: &'a [Range<usize>],
+    current: Option<&Range<usize>>,
+) -> std::borrow::Cow<'a, [Range<usize>]> {
+    if matches.len() <= MAX_PUBLISHED_HIGHLIGHTS {
+        return std::borrow::Cow::Borrowed(matches);
+    }
+    let mut shown = matches[..MAX_PUBLISHED_HIGHLIGHTS].to_vec();
+    if let Some(cur) = current {
+        if !shown.contains(cur) {
+            shown[MAX_PUBLISHED_HIGHLIGHTS - 1] = cur.clone();
+        }
+    }
+    std::borrow::Cow::Owned(shown)
 }
 
 /// Record a pattern (from the command line or `*`) and publish highlights.
@@ -506,7 +535,10 @@ pub(crate) fn set_pattern_inner(
     // vim mirrors every search into `@/` (`<C-r>/` in insert, `:reg`)
     vim.regs().store_search(pattern);
     if vim.options.hlsearch {
-        host.set_search_highlights(&vim.search.last_matches, None);
+        host.set_search_highlights(
+            &published_highlights(&vim.search.last_matches, None),
+            None,
+        );
     } else {
         host.set_search_highlights(&[], None);
     }
@@ -531,7 +563,10 @@ pub fn publish_current_match(vim: &VimState, host: &mut dyn crate::host::VimHost
             .iter()
             .find(|m| m.start == start)
             .cloned();
-        host.set_search_highlights(&vim.search.last_matches, current);
+        host.set_search_highlights(
+            &published_highlights(&vim.search.last_matches, current.as_ref()),
+            current,
+        );
     } else {
         host.set_search_highlights(&[], None);
     }
@@ -983,7 +1018,10 @@ pub fn publish_incsearch(vim: &mut VimState, ctx: &mut Ctx, pattern: &str) {
             .cloned()
             .or_else(|| matches.first().cloned())
     };
-    ctx.host.set_search_highlights(&matches, current);
+    ctx.host.set_search_highlights(
+        &published_highlights(&matches, current.as_ref()),
+        current,
+    );
 }
 
 /// The match to select for `gn`/`gN`: the match CONTAINING `offset` if there

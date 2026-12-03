@@ -1871,8 +1871,12 @@ impl VimState {
             .cloned();
         self.search.last_matches = matches;
         self.search.matches_generation = Some(self.edit_generation);
-        let matches = &self.search.last_matches;
-        ctx.host.set_search_highlights(matches, current);
+        let shown = crate::search::published_highlights(
+            &self.search.last_matches,
+            current.as_ref(),
+        )
+        .into_owned();
+        ctx.host.set_search_highlights(&shown, current);
     }
 
     // ---- buffer edits (the ONLY mutation paths; keep marks in sync) -------
