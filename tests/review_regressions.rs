@@ -7,7 +7,7 @@
 // test target compiles a different subset of it)
 mod common;
 
-use common::{edit, Fixture, xorshift};
+use common::{edit, xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::key::Key;
 
@@ -730,7 +730,6 @@ fn fuzz_random_key_sequences_hold_invariants() {
         }
     }
 }
-
 
 // ---- unbounded-allocation guards (round-10 review) ---------------------------
 

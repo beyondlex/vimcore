@@ -535,10 +535,7 @@ pub(crate) fn set_pattern_inner(
     // vim mirrors every search into `@/` (`<C-r>/` in insert, `:reg`)
     vim.regs().store_search(pattern);
     if vim.options.hlsearch {
-        host.set_search_highlights(
-            &published_highlights(&vim.search.last_matches, None),
-            None,
-        );
+        host.set_search_highlights(&published_highlights(&vim.search.last_matches, None), None);
     } else {
         host.set_search_highlights(&[], None);
     }
@@ -1018,10 +1015,8 @@ pub fn publish_incsearch(vim: &mut VimState, ctx: &mut Ctx, pattern: &str) {
             .cloned()
             .or_else(|| matches.first().cloned())
     };
-    ctx.host.set_search_highlights(
-        &published_highlights(&matches, current.as_ref()),
-        current,
-    );
+    ctx.host
+        .set_search_highlights(&published_highlights(&matches, current.as_ref()), current);
 }
 
 /// The match to select for `gn`/`gN`: the match CONTAINING `offset` if there

@@ -26,7 +26,11 @@ fn multibyte_e_shift_counts_chars_not_bytes() {
 
     let mut c = Fixture::at("x中y\nabcdef\n", 0, 0);
     c.feed(["/", "中", "/", "e", "+", "2", "<CR>"]);
-    assert_eq!(c.cursor(), 6, "/中/e+2 crosses the newline onto line 2 col 1");
+    assert_eq!(
+        c.cursor(),
+        6,
+        "/中/e+2 crosses the newline onto line 2 col 1"
+    );
 }
 
 // ASCII cross-line shapes (vim 9.1 probes): buffer

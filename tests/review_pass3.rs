@@ -505,7 +505,10 @@ fn set_operator_overflow_wraps_then_rejects() {
         ":", "s", "e", "t", " ", "s", "w", "+", "=", "9", "2", "2", "3", "3", "7", "2", "0", "3",
         "6", "8", "5", "4", "7", "7", "5", "8", "0", "8", "<CR>",
     ]);
-    assert_eq!(f.vim.options.shiftwidth, 4, "overflowed sw+= leaves the default untouched");
+    assert_eq!(
+        f.vim.options.shiftwidth, 4,
+        "overflowed sw+= leaves the default untouched"
+    );
     assert!(
         f.host
             .statuses

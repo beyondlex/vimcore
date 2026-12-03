@@ -201,6 +201,9 @@ const CASES: &[(&str, &str, &str, &str)] = &[
         // bare :retab is EX_DFLALL — whole file even when the cursor is
         // NOT on the tabbed line (9.1 probe: cursor line 3, line 1 retabbed)
         ("retab_whole_file", "\ta\nb\nc\n", ":3\r:set et\r:retab\r", "    a\nb\nc\n"),
+        // bare :retab is EX_DFLALL — whole file even when the cursor is
+        // NOT on the tabbed line (9.1 probe: cursor line 3, line 1 retabbed)
+        ("retab_whole_file", "\ta\nb\nc\n", ":3\r:set et\r:retab\r", "    a\nb\nc\n"),
         ("retab_bang", "        a\n", ":set noet ts=8\r:retab! 4\r", "\t\ta\n"),
         ("sort_u", "b\na\na\nb\n", ":sort u\r", "a\nb\n"),
         ("sort_i", "b\nA\na\n", ":sort i\r", "A\na\nb\n"),

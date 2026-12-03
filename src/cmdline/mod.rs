@@ -709,10 +709,8 @@ impl VimState {
     fn restore_search_highlights(&mut self, ctx: &mut Ctx) {
         if self.options.hlsearch {
             let matches = self.search.last_matches.clone();
-            ctx.host.set_search_highlights(
-                &crate::search::published_highlights(&matches, None),
-                None,
-            );
+            ctx.host
+                .set_search_highlights(&crate::search::published_highlights(&matches, None), None);
         } else {
             ctx.host.set_search_highlights(&[], None);
         }
@@ -1359,8 +1357,7 @@ impl VimState {
                 .find(|m| ctx.buf.offset_to_line(m.start) == target)
                 .cloned();
             self.search.last_found_match = first.clone();
-            let shown =
-                crate::search::published_highlights(&matches, first.as_ref()).into_owned();
+            let shown = crate::search::published_highlights(&matches, first.as_ref()).into_owned();
             ctx.host.set_search_highlights(&shown, first);
             self.cursor.offset = ctx.buf.first_non_blank(target);
             self.cursor.desired_col = None;

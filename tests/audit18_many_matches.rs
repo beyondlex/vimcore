@@ -27,7 +27,10 @@ fn search_walks_past_the_highlight_cap() {
         assert_eq!(f.line(), i, "n stepped to line {}", i);
     }
     assert!(
-        f.host.statuses.iter().all(|m| !m.contains("continuing at TOP")),
+        f.host
+            .statuses
+            .iter()
+            .all(|m| !m.contains("continuing at TOP")),
         "no early wrap: statuses = {:?}",
         &f.host.statuses[f.host.statuses.len().saturating_sub(3)..]
     );
@@ -45,7 +48,10 @@ fn published_highlights_are_capped_but_keep_the_current_match() {
     let far = (search::MAX_PUBLISHED_HIGHLIGHTS + 10)..(search::MAX_PUBLISHED_HIGHLIGHTS + 11);
     let shown = search::published_highlights(&matches, Some(&far));
     assert_eq!(shown.len(), search::MAX_PUBLISHED_HIGHLIGHTS);
-    assert!(shown.contains(&far), "the cursor's own match is still published");
+    assert!(
+        shown.contains(&far),
+        "the cursor's own match is still published"
+    );
 }
 
 #[test]

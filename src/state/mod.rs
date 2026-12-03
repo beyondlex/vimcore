@@ -1871,11 +1871,9 @@ impl VimState {
             .cloned();
         self.search.last_matches = matches;
         self.search.matches_generation = Some(self.edit_generation);
-        let shown = crate::search::published_highlights(
-            &self.search.last_matches,
-            current.as_ref(),
-        )
-        .into_owned();
+        let shown =
+            crate::search::published_highlights(&self.search.last_matches, current.as_ref())
+                .into_owned();
         ctx.host.set_search_highlights(&shown, current);
     }
 
@@ -4283,7 +4281,9 @@ impl VimState {
             // identical delete + commit, so a hand-copy here only risks
             // drifting — this one had already grown its own end_command)
             "delete" => {
-                return Some(self.execute_command(ctx, CmdKind::Normal(NormalCmd::DeleteCharForward)))
+                return Some(
+                    self.execute_command(ctx, CmdKind::Normal(NormalCmd::DeleteCharForward)),
+                )
             }
             _ => return None,
         };
