@@ -1819,15 +1819,15 @@ impl VimState {
             }
             return;
         }
-        // :retab [n] [!] — audit E6
+        // :retab [n] [!] — audit E6. vim's `:retab` is EX_DFLALL: a bare
+        // `:retab` rewrites the WHOLE file (`:h :retab`, oracle: cursor on
+        // line 3 still retabs line 1), unlike `:s`/`:d`, which default to
+        // the current line.
         if let Some(rest) = RETAB_SPELLINGS
             .iter()
             .find_map(|cmd| Self::boundary_cmd(line, cmd))
         {
-            let (first, last) = raw_range.unwrap_or_else(|| {
-                let cur = ctx.buf.offset_to_line(self.cursor.offset);
-                (cur, cur)
-            });
+            let (first, last) = raw_range.unwrap_or((0, ctx.buf.last_line()));
             self.ex_retab(ctx, (first, last), rest.trim());
             return;
         }
