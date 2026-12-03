@@ -16,6 +16,53 @@ the other rounds use the commit of the corresponding round). This file
 keeps a summary section per round (round / findings / fixes / key
 points); the per-item evidence lives in git history.
 
+## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #5 (2026-12-03, three parallel audits + self-audit; regression pins in `tests/audit1{4,5,6,7,8}_*.rs`, `tests/review_pass3.rs`)
+
+Three parallel read-only audits (state/number/options, cmdline/`ex`, text/
+search/motion) against the `rust_analyzer_*` + `ast-grep` exploration rule,
+then per-finding oracle re-verification with `vim -Nu NONE -N -i NONE`
+(typeahead and PTY where the channel mattered). Several audit claims were
+**falsified** by the oracle before any code changed — recorded here so they
+are not re-litigated:
+
+- "signed radix literals run the sign the wrong way" — false. `-0x1f`+C-a is
+  already `-0x20`. The REAL defect next door: `0x0`+C-x went negative and
+  `-0x0`+C-x emitted a second minus (fixed in `replace_number`).
+- "`:s` accepts a no-op `r` flag" — `r` does select the last-USED pattern in
+  vim, but every probe that could distinguish it also needed the replacement
+  pattern's own `~`/`&` handling, and the two slots coincide in the cases
+  that matter here. Left as-is (documented, not silently broken).
+- "`:marks aB` filters greedily" — matches vim's per-character
+  `vim_strchr(arg, c)` exactly (oracle re-run: `a` and `B` rows both print).
+- "visual `p` keeps the selection with an empty register" — the OLD pin was
+  wrong; PTY confirms vim deletes the selection first (E353, `abc`→`c`).
+
+Fixes, each oracle-pinned (the pin file named per commit):
+
+1. `/pat/e±N` counted BYTES; `中` shifted by 1 byte then floored back onto
+   itself. Now walks `incl`/`decl` char steps (`shift_chars`), and the `e`
+   anchor backs up with `prev_char_offset` so `e` parks on the char.
+2. `C-a`/`C-x` on radix literals: prefixed literals use unsigned wrap
+   (`0x0`+C-x → `0xffffffffffffffff`); decimal stays signed. `-0x0` keeps a
+   single minus because vim drops the `-` from the replaced range.
+3. `:set sw+=<i64::MAX>` saturated to the 1e6 ceiling and was accepted;
+   vim wraps signed and set_num_option reports E487 with the value unchanged.
+4. Bare `:retab` fell back to the cursor line; vim's `EX_DFLALL` rewrites the
+   whole file.
+5. `g_` used `char::is_whitespace` and skipped U+3000/NBSP; vim's
+   `VIM_ISWHITE` parks ON them (`ab　` → col 3). The old round-37 pin was
+   corrected against the oracle.
+6. `*`/`#` on `e`+U+0301 stopped at the mark; `word_bounds_at` now routes
+   through `word::class_at` (cluster continuation inherits the base class).
+7. `all_matches` capped at 10 000 and `n`/`N`/`gn` index that list, so a
+   buffer with more matches wrapped early. The scan is now full; only the
+   published highlight set is capped (`published_highlights`, which keeps the
+   cursor's own match in the sliced set).
+
+Test-harness hygiene: 17 byte-identical `fuzz_xorshift` copies and 11
+`assert_addressable` copies were hoisted into `tests/common/mod.rs` (no
+behaviour change; all 16 fuzz lanes re-run green).
+
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #4 (2026-12-02, four parallel audits + oracle re-verification; regression pins in `tests/bughunt_arch_probe.rs`, `tests/audit1{0,1,2}_*.rs`, `tests/review_regressions.rs`)
 
 Four parallel workstreams (`:put`/registers, search/`%`/perf, objects/

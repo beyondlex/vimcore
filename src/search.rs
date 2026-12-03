@@ -752,7 +752,7 @@ fn offset_target_at(
         // byte — `:h search-offset` "e" = cursor on the final char (`search.c`
         // decrements the column and backs up off a multibyte trail byte), and
         // the `e±N` arithmetic counts characters from there. `m.end - 1` is
-        // the last BYTE, which is mid-character on `中`; back up to the char
+        // the last BYTE, which is mid-character on a 3-byte CJK char; back up to the char
         // that ends the match instead.
         OffsetAnchor::End => {
             if m.end > m.start {
@@ -768,7 +768,7 @@ fn offset_target_at(
         return Some(buf.line_start(line));
     }
     // A character shift must stay ON a character: the anchor is a byte
-    // offset, so `e+1` on the 3-byte 中 used to add a byte and land INSIDE
+    // offset, so `e+1` on a 3-byte CJK match used to add a byte and land INSIDE
     // the character (then floor back onto it — the shift had no effect).
     // Walk vim's `incl()`/`decl()` instead. The clamp is the vim subtlety:
     // crossing a line lands on the end-of-line "NUL" position, which the

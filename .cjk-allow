@@ -29,6 +29,7 @@ tests/audit5_b.rs                     # `f`/`t`/`;` column semantics with a CJK 
 tests/audit6_a.rs                     # `:le 8` padding on a `中文` line: display width, verified with `:w!` + od
 tests/audit10_ex_put_reg.rs           # `:put 中` — E488 must name the trailing char (wide, not a byte)
 tests/audit8_a.rs                     # `*` word search on a CJK word (`中文 中文`)
+tests/audit14_search_offset_chars.rs  # `/中/e±N`: the character shift must not split the 3-byte 中
 tests/audit9_b.rs                     # blockwise visual `<C-v> j l x` over wide chars: `l` advances 2 cells
 tests/audit_probe.rs                  # `:ce 10` centering on CJK: padding by display width
 tests/engine.rs                       # yank `三四` then repeated put: every cursor must land on a char boundary

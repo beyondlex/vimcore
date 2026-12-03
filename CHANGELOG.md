@@ -71,6 +71,40 @@ and the version numbers match `Cargo.toml`.
   `'undolevels'` default; the engine does not model the option). A long session
   of marked deletes grew it without limit.
 
+### Added
+
+- **`search::MAX_PUBLISHED_HIGHLIGHTS` and
+  `search::published_highlights(matches, current) -> Cow<[Range]>`** — the
+  render-side cap for the hlsearch set, split out of `all_matches`. Hosts
+  that re-render from `search.last_matches` should publish through
+  `published_highlights` when the buffer can exceed 10k matches; the
+  function keeps the cursor's current match in the published slice even when
+  it sorts past the cap.
+
+### Behavior (2026-12 review pass #5; oracle-evidenced — pins in
+`tests/audit14_search_offset_chars.rs` … `tests/audit18_many_matches.rs`,
+`tests/review_pass3.rs`)
+
+- **`/pat/e±N`, `/pat/s±N`, `/pat/b±N` count CHARACTERS, not bytes.** A
+  multibyte match used to shift by the raw byte count (landing inside the
+  character, then flooring back onto it — a no-op), and a shift across a
+  newline kept the match column. The walk now follows vim's `incl`/`decl`,
+  and the `e` anchor backs up to the match's char start (no mid-character park on a 3-byte CJK char).
+- **`C-a`/`C-x` on a prefixed radix literal uses UNSIGNED math.** `0x0`+C-x
+  wraps to `0xffffffffffffffff`, `-0x0`+C-x stays single-minus, `-077`+C-a
+  grows the magnitude — vim's `do_addsub` drops the `-` from the replaced
+  range and only decimal stays signed.
+- **`:set {name}{+=,-=,^=}` wraps then reports E487 on overflow**, instead of
+  saturating to the ceiling and silently accepting.
+- **Bare `:retab` is whole-file** (`EX_DFLALL`), even when the cursor is not
+  on a tabbed line.
+- **`g_` skips only space/tab** (`VIM_ISWHITE`); U+3000/NBSP are ordinary
+  characters it lands ON.
+- **`*`/`#` span combining marks as one word** (`word_bounds_at` now routes
+  through `word::class_at`), so `*` on `e`+U+0301 searches the whole word.
+- **`n`/`N`/`gn` no longer wrap early past 10 000 matches** — the match list
+  is scanned in full; only the published highlight set is capped.
+
 ### Behavior (2026-12 review pass #4; oracle-evidenced — pins in
 `tests/review_regressions.rs` "round 37", `tests/audit10_ex_put_reg.rs`,
 `tests/audit11_inline_case.rs`)
