@@ -96,6 +96,10 @@ and the version numbers match `Cargo.toml`.
   range and only decimal stays signed.
 - **`:set {name}{+=,-=,^=}` wraps then reports E487 on overflow**, instead of
   saturating to the ceiling and silently accepting.
+- **`:s` repeat forms work**: bare `:s`, `:s {flags}` (`:s g`), `:s {count}`
+  and `:s r` replay the last substitute with the typed flags; `r` switches
+  to the last-USED (search) pattern. The flag/count tail used to be
+  rejected as the `E146` delimiter error.
 - **Bare `:retab` is whole-file** (`EX_DFLALL`), even when the cursor is not
   on a tabbed line.
 - **`g_` skips only space/tab** (`VIM_ISWHITE`); U+3000/NBSP are ordinary
