@@ -10,6 +10,15 @@ and the version numbers match `Cargo.toml`.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-03
+
+The 2026-11/12 review passes land as one release. Two host-facing breaks:
+the unused `VimState::debug_*` accessors, `objects::resolve_alias`,
+`VimState::ensure_normal_mode` and `VimState::registers_snapshot` are gone
+(read marks through `vim.marks.get(name)`), and `objects::range` takes
+`ignorecase` so tag objects follow `'ignorecase'` like vim. Everything
+else is a semantic fix or a host convenience.
+
 ### Removed
 
 - **`VimState::debug_*` (8 methods), `objects::resolve_alias`,
@@ -52,6 +61,13 @@ and the version numbers match `Cargo.toml`.
   `paste_failure_keeps_visual(name)`** — the three register-name questions the
   `:put` parse, the failed-paste message and the visual-put mode outcome each
   asked from their own copy of the same table.
+- **`search::MAX_PUBLISHED_HIGHLIGHTS` and
+  `search::published_highlights(matches, current) -> Cow<[Range]>`** — the
+  render-side cap for the hlsearch set, split out of `all_matches`. Hosts
+  that re-render from `search.last_matches` should publish through
+  `published_highlights` when the buffer can exceed 10k matches; the
+  function keeps the cursor's current match in the published slice even when
+  it sorts past the cap.
 
 ### Changed
 
@@ -70,16 +86,6 @@ and the version numbers match `Cargo.toml`.
 - **`Marks::deleted_marks_log` is bounded** at 1000 batches (vim's
   `'undolevels'` default; the engine does not model the option). A long session
   of marked deletes grew it without limit.
-
-### Added
-
-- **`search::MAX_PUBLISHED_HIGHLIGHTS` and
-  `search::published_highlights(matches, current) -> Cow<[Range]>`** — the
-  render-side cap for the hlsearch set, split out of `all_matches`. Hosts
-  that re-render from `search.last_matches` should publish through
-  `published_highlights` when the buffer can exceed 10k matches; the
-  function keeps the cursor's current match in the published slice even when
-  it sorts past the cap.
 
 ### Behavior (2026-12 review pass #5; oracle-evidenced — pins in
 `tests/audit14_search_offset_chars.rs` … `tests/audit18_many_matches.rs`,
