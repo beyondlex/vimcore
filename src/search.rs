@@ -5,7 +5,7 @@
 
 use crate::buffer::VimBuffer;
 use crate::state::{Ctx, VimState};
-use crate::word::is_word_char;
+use crate::word::{self, is_word_char};
 use regex::{Regex, RegexBuilder};
 use std::ops::Range;
 
@@ -908,22 +908,32 @@ pub fn search_word_under_cursor(
 
 /// Word bounds around `offset` (the run of word chars containing it).
 /// Returns `None` when `offset` sits on a non-word char.
+///
+/// Uses [`word::class_at`] rather than a raw `is_word_char`: a combining mark
+/// or ZWJ is a cluster CONTINUATION that inherits its base's class, so the run
+/// spans `e` + U+0301 as ONE word. Classifying the mark on its own (Punct)
+/// stopped the run at the mark, so `*`/`#` on `"e\u{301}x"` searched `e`
+/// (or `x`, when the cursor sat on the mark) and missed the real word —
+/// while the `w`-family already treated the cluster atomically.
 pub fn word_bounds_at(buf: &dyn VimBuffer, offset: usize) -> Option<(usize, usize)> {
-    if !matches!(buf.char_at(offset), Some(c) if is_word_char(c)) {
+    let is_word = |o: usize| word::class_at(buf, o, false) == Some(word::Class::Word);
+    if !is_word(offset) {
         return None;
     }
     let mut start = offset;
     while let Some(prev) = buf.prev_char_offset(start) {
-        match buf.char_at(prev) {
-            Some(p) if is_word_char(p) => start = prev,
-            _ => break,
+        if is_word(prev) {
+            start = prev;
+        } else {
+            break;
         }
     }
     let mut end = start;
     while let Some(next) = buf.next_char_offset(end) {
-        match buf.char_at(next) {
-            Some(c) if is_word_char(c) => end = next,
-            _ => break,
+        if is_word(next) {
+            end = next;
+        } else {
+            break;
         }
     }
     // `end` is the last char OF the word; the bound is exclusive

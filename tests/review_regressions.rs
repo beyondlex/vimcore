@@ -2100,10 +2100,12 @@ fn w_crosses_ideographic_space_only_line() {
 }
 
 #[test]
-fn g_ignores_ideographic_space_tail() {
-    // g_ skips trailing blanks (fullwidth included) and lands on the last non-blank char
+fn g_parks_on_ideographic_space_tail() {
+    // g_ skips only VIM_ISWHITE blanks (space/tab); a U+3000 is an ordinary
+    // character vim's g_ lands ON (9.1 oracle: `ab　` + g_ → col 3, the
+    // U+3000; the earlier pin of `b` came from an is_whitespace blanket).
     let f = edit("ab\u{3000}\n", 0, 0, &["g", "_"]);
-    assert_eq!(f.cursor(), 1, "g_ should land on b");
+    assert_eq!(f.cursor(), "ab".len(), "g_ parks on the U+3000");
 }
 
 // ---- round 24: cluster awareness of the f/t/F/T till stopping points ---------
