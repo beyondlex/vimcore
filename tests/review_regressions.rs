@@ -7,7 +7,7 @@
 // test target compiles a different subset of it)
 mod common;
 
-use common::{edit, Fixture};
+use common::{edit, Fixture, xorshift};
 use vimcore::buffer::VimBuffer;
 use vimcore::key::Key;
 
@@ -675,10 +675,10 @@ fn fuzz_random_key_sequences_hold_invariants() {
         };
         let mut f = common::Fixture::new(initial);
         // jump cursor somewhere interesting
-        let cur = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+        let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
         f.vim.set_cursor_offset(&f.buf, cur);
         for _ in 0..160 {
-            let k = keys[(fuzz_xorshift(&mut state) as usize) % keys.len()];
+            let k = keys[(xorshift(&mut state) as usize) % keys.len()];
             if std::env::var("FUZZ_TRACE").is_ok() {
                 eprintln!("key={k} text={:?} cur={}", f.text(), f.vim.cursor_offset());
             }
@@ -691,7 +691,7 @@ fn fuzz_random_key_sequences_hold_invariants() {
             // exercise the IME text path too: while in insert/replace, type
             // some text the way a host delivers composed input
             if matches!(f.vim.mode(), vimcore::Mode::Insert | vimcore::Mode::Replace)
-                && fuzz_xorshift(&mut state).is_multiple_of(4)
+                && xorshift(&mut state).is_multiple_of(4)
             {
                 f.type_text("tx中");
             }
@@ -731,14 +731,6 @@ fn fuzz_random_key_sequences_hold_invariants() {
     }
 }
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 // ---- unbounded-allocation guards (round-10 review) ---------------------------
 

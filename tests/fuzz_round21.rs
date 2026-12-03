@@ -20,8 +20,7 @@
 
 mod common;
 
-use common::Fixture;
-use vimcore::buffer::VimBuffer;
+use common::{assert_fixture_addressable, Fixture};
 use vimcore::key::Key;
 
 fn feed_ex(f: &mut Fixture, line: &str) {
@@ -29,44 +28,6 @@ fn feed_ex(f: &mut Fixture, line: &str) {
     keys.extend(line.chars().map(|c| c.to_string()));
     keys.push("<CR>".to_owned());
     f.feed(keys);
-}
-
-fn assert_addressable(f: &Fixture, context: &str) {
-    let buf = &f.buf;
-    let len = buf.len();
-    let text = f.text();
-    let cur = f.vim.cursor.offset;
-    assert!(
-        cur <= len && text.is_char_boundary(cur),
-        "{context}: cursor {cur} unaddressable (len={len}) in {text:?}"
-    );
-    // line-addressing contract: every line's start/end is a char boundary and the ranges are ordered
-    for line in 0..buf.line_count() {
-        let (s, e) = (buf.line_start(line), buf.line_end(line));
-        assert!(
-            s <= e && e <= len && text.is_char_boundary(s) && text.is_char_boundary(e),
-            "{context}: line {line} range {s}..{e} broken (len={len}) in {text:?}"
-        );
-        assert_eq!(
-            buf.offset_to_line(s),
-            line,
-            "{context}: line {line} start {s} resolves to line {}",
-            buf.offset_to_line(s)
-        );
-    }
-    // render contract: highlight ranges addressable (round20 contract extended to the
-    // line-splitting replacement surface)
-    for hl in f
-        .host
-        .highlights
-        .iter()
-        .chain(f.host.current_highlight.iter())
-    {
-        assert!(
-            hl.end <= len && text.is_char_boundary(hl.start) && text.is_char_boundary(hl.end),
-            "{context}: highlight {hl:?} unaddressable in {text:?}"
-        );
-    }
 }
 
 /// Hostile replacement-string alphabet: escape pairs (\r \n \\ \/) interleaved with bare
@@ -95,16 +56,16 @@ fn fuzz_substitute_replacement_escapes_hold_line_addressing() {
                 let mut f = Fixture::new(target);
                 let context = format!("target#{i} s/{pat}/{rep}/ (p{pi} r{ri})");
                 feed_ex(&mut f, &format!("%s/{pat}/{rep}/g"));
-                assert_addressable(&f, &context);
+                assert_fixture_addressable(&f, &context);
                 // after line splitting run n/N + highlight re-publish once more — the
                 // line-number-cache mismatch surface
                 f.feed(["n", "N"]);
-                assert_addressable(&f, &context);
+                assert_fixture_addressable(&f, &context);
                 // marks addressable (the adjust_replace surface after split-line edits)
                 f.feed(["g", "g"]);
                 f.feed(["m", "a"]);
                 feed_ex(&mut f, "%s/a/b/g");
-                assert_addressable(&f, &context);
+                assert_fixture_addressable(&f, &context);
             }
         }
     }
@@ -143,7 +104,7 @@ fn substitute_nul_replacement_keeps_addressing() {
     f.feed(["g", "g", "m", "a"]);
     f.feed(["/", "Y"]);
     f.feed_raw(Key::enter());
-    assert_addressable(&f, "nul-replacement");
+    assert_fixture_addressable(&f, "nul-replacement");
     // vim 9.1 byte probe: fX 00 59 6f 20 62 61 72
     assert!(f.text().contains('\u{0}'));
 }

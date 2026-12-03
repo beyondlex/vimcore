@@ -21,18 +21,10 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, xorshift, assert_addressable};
 use vimcore::buffer::VimBuffer;
 use vimcore::state::Ctx;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 // 16 seeds x 60 rounds x 120 steps ~= 115k steps (same budget as round13-16)
 const SEEDS: u64 = 16;
@@ -73,13 +65,6 @@ const KEYS: &[&str] = &[
     "G", "d", "c", "y", "a", "i", "v", "V", "<C-v>", "u", "~", "f", "n",
     "N", "*", "iw", "aw", "cw", "gg", "<C-a>", "<C-x>", "<C-o>", "<C-i>",
 ];
-
-fn assert_addressable(what: &str, off: usize, text: &str, ctx: &str) {
-    assert!(
-        off <= text.len() && (off == text.len() || text.is_char_boundary(off)),
-        "{ctx}: {what} offset {off} unaddressable in {text:?}"
-    );
-}
 
 fn check_invariants(f: &Fixture, text: &str, ctx: &str) {
     assert!(!text.is_empty() || f.buf.line_count() == 1, "{ctx}: line count >= 1");
@@ -162,7 +147,7 @@ fn fuzz_round17_holds_invariants() {
                     let _ = f.vim.handle_key(&mut ctx, key);
                 }
             }
-            let cur = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+            let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
             f.vim.set_cursor_offset(&f.buf, cur);
             for step in 0..STEPS {
                 if f.buf.len() > 4 * 1024 {
@@ -177,17 +162,17 @@ fn fuzz_round17_holds_invariants() {
                         );
                     }
                 }
-                let roll = fuzz_xorshift(&mut state);
+                let roll = xorshift(&mut state);
                 // host-event injection (~1/8 of steps): IME text and drag-select/click
                 // delivered in arbitrary modes
                 match roll % 8 {
                     0 => {
-                        let a = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
-                        let b = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+                        let a = (xorshift(&mut state) as usize) % (f.text().len() + 1);
+                        let b = (xorshift(&mut state) as usize) % (f.text().len() + 1);
                         f.vim.set_visual_range(&f.buf, a, b);
                     }
                     1 => {
-                        let o = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+                        let o = (xorshift(&mut state) as usize) % (f.text().len() + 1);
                         f.vim.set_cursor_offset(&f.buf, o);
                     }
                     2 => {
@@ -196,13 +181,13 @@ fn fuzz_round17_holds_invariants() {
                     }
                     3 => {
                         let len = f.text().len();
-                        let a = (fuzz_xorshift(&mut state) as usize) % (len + 1);
-                        let b = a + (fuzz_xorshift(&mut state) as usize) % (len - a + 1);
+                        let a = (xorshift(&mut state) as usize) % (len + 1);
+                        let b = a + (xorshift(&mut state) as usize) % (len - a + 1);
                         f.ime_replace(a..b, "x");
                     }
                     _ => {}
                 }
-                let idx = (fuzz_xorshift(&mut state) as usize) % KEYS.len();
+                let idx = (xorshift(&mut state) as usize) % KEYS.len();
                 let seq = vimcore::key::parse_key_sequence(KEYS[idx]);
                 for key in seq {
                     let mut ctx = Ctx {

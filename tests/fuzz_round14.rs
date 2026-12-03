@@ -21,19 +21,11 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, xorshift, assert_addressable};
 use vimcore::buffer::VimBuffer;
 use vimcore::key::parse_key_sequence;
 use vimcore::state::Ctx;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 // 16 seeds × 60 rounds × 120 steps ≈ 115k steps (same budget as round13)
 const SEEDS: u64 = 16;
@@ -237,14 +229,6 @@ const KEYS: &[&str] = &[
     "<C-c>",
 ];
 
-/// Checks that an offset is addressable on `text` (a char boundary or the end).
-fn assert_addressable(what: &str, off: usize, text: &str, ctx: &str) {
-    assert!(
-        off <= text.len() && (off == text.len() || text.is_char_boundary(off)),
-        "{ctx}: {what} offset {off} unaddressable in {text:?}"
-    );
-}
-
 fn addressable(off: usize, text: &str) -> bool {
     off <= text.len() && (off == text.len() || text.is_char_boundary(off))
 }
@@ -315,7 +299,7 @@ fn fuzz_round14_holds_invariants() {
                     true,
                 );
             }
-            let cur = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+            let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
             f.vim.set_cursor_offset(&f.buf, cur);
             // large-buffer host mode: turn off per-edit rescan (same reason as round13,
             // self-recursive macros would exhaust the pipeline budget)
@@ -333,21 +317,21 @@ fn fuzz_round14_holds_invariants() {
                         );
                     }
                 }
-                let k = KEYS[(fuzz_xorshift(&mut state) as usize) % KEYS.len()];
+                let k = KEYS[(xorshift(&mut state) as usize) % KEYS.len()];
                 for key in parse_key_sequence(k) {
                     f.feed_raw(key);
                 }
                 if matches!(f.vim.mode(), vimcore::Mode::Insert | vimcore::Mode::Replace)
-                    && fuzz_xorshift(&mut state).is_multiple_of(4)
+                    && xorshift(&mut state).is_multiple_of(4)
                 {
-                    if fuzz_xorshift(&mut state).is_multiple_of(3) {
+                    if xorshift(&mut state).is_multiple_of(3) {
                         f.type_text("a\nb中");
                     } else {
                         f.type_text("t中x");
                     }
                 }
-                if fuzz_xorshift(&mut state).is_multiple_of(9) {
-                    let raw = (fuzz_xorshift(&mut state) as usize) % (f.buf.len() + 2);
+                if xorshift(&mut state).is_multiple_of(9) {
+                    let raw = (xorshift(&mut state) as usize) % (f.buf.len() + 2);
                     f.vim.set_cursor_offset(&f.buf, raw);
                 }
                 let refreshed = step % 16 == 0;
@@ -379,13 +363,13 @@ fn fuzz_round14_semantic_invariants() {
         "aaa\nbbb\nccc\nddd\n",
     ];
     for round in 0..300u64 {
-        let initial = buffers[(fuzz_xorshift(&mut state) as usize) % buffers.len()];
+        let initial = buffers[(xorshift(&mut state) as usize) % buffers.len()];
         let mut f = common::Fixture::new(initial);
         for step in 0..60 {
             // 1) till-repeat semantics: after parking, `;` must advance or fail (bell);
             //    never allow moved=true with an unchanged offset
             let find_char = ['2', '3', 'x', '中']
-                [(fuzz_xorshift(&mut state) as usize) % 4];
+                [(xorshift(&mut state) as usize) % 4];
             f.feed(["t"]);
             f.type_text(&find_char.to_string());
             let before = f.vim.cursor_offset();

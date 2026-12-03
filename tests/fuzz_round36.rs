@@ -17,18 +17,10 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, xorshift};
 use vimcore::buffer::VimBuffer;
 use vimcore::state::Ctx;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 const SEEDS: u64 = 40;
 const ROUNDS: usize = 40;
@@ -181,23 +173,23 @@ fn fuzz_round36_template_sessions_hold_invariants() {
     for seed in 0..SEEDS {
         let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         fn pick<'a>(rng: &mut u64, table: &[&'a str]) -> &'a str {
-            table[(fuzz_xorshift(rng) as usize) % table.len()]
+            table[(xorshift(rng) as usize) % table.len()]
         }
         for round in 0..ROUNDS {
             let mut f =
                 Fixture::new(BUFFERS[((seed as usize) * 7 + round * 3) % BUFFERS.len()]);
             let mut trace: Vec<String> = Vec::new();
             for _ in 0..STEPS {
-                if fuzz_xorshift(&mut rng).is_multiple_of(10) {
-                    let r = fuzz_xorshift(&mut rng);
+                if xorshift(&mut rng).is_multiple_of(10) {
+                    let r = xorshift(&mut rng);
                     if reset_when_idle(&mut f, r) {
                         trace.push(format!("RESET {}", (r as usize) % BUFFERS.len()));
                     }
                 }
-                let roll = fuzz_xorshift(&mut rng) % 10;
+                let roll = xorshift(&mut rng) % 10;
                 if roll < 4 {
                     // Template session: pour 3-8 keys at once
-                    let kind = fuzz_xorshift(&mut rng) % 4;
+                    let kind = xorshift(&mut rng) % 4;
                     let mut keys: Vec<String> = Vec::new();
                     let label;
                     match kind {
@@ -205,11 +197,11 @@ fn fuzz_round36_template_sessions_hold_invariants() {
                             // Visual session
                             label = "visual".to_owned();
                             keys.push(pick(&mut rng, VISUAL_ENTER).to_owned());
-                            for _ in 0..1 + fuzz_xorshift(&mut rng) % 3 {
+                            for _ in 0..1 + xorshift(&mut rng) % 3 {
                                 keys.push(pick(&mut rng, VISUAL_MOVES).to_owned());
                             }
                             keys.push(pick(&mut rng, VISUAL_OPS).to_owned());
-                            if fuzz_xorshift(&mut rng).is_multiple_of(3) {
+                            if xorshift(&mut rng).is_multiple_of(3) {
                                 keys.push("<Esc>".to_owned());
                             }
                         }
@@ -217,7 +209,7 @@ fn fuzz_round36_template_sessions_hold_invariants() {
                             // Insert session
                             label = "insert".to_owned();
                             keys.push(pick(&mut rng, &["i", "a", "A", "I", "o", "O", "R"]).to_owned());
-                            for _ in 0..2 + fuzz_xorshift(&mut rng) % 4 {
+                            for _ in 0..2 + xorshift(&mut rng) % 4 {
                                 keys.push(pick(&mut rng, INSERT_KEYS).to_owned());
                             }
                             keys.push("<Esc>".to_owned());
@@ -228,13 +220,13 @@ fn fuzz_round36_template_sessions_hold_invariants() {
                             let reg = pick(&mut rng, MACRO_REGS);
                             keys.push("q".to_owned());
                             keys.push(reg.to_owned());
-                            for _ in 0..2 + fuzz_xorshift(&mut rng) % 3 {
+                            for _ in 0..2 + xorshift(&mut rng) % 3 {
                                 keys.push(pick(&mut rng, KEYS).to_owned());
                             }
                             keys.push("q".to_owned());
                             keys.push("@".to_owned());
                             keys.push(reg.to_owned());
-                            if fuzz_xorshift(&mut rng).is_multiple_of(2) {
+                            if xorshift(&mut rng).is_multiple_of(2) {
                                 keys.push("@@".to_owned());
                             }
                         }
@@ -242,11 +234,11 @@ fn fuzz_round36_template_sessions_hold_invariants() {
                             // Operator-pending combo
                             label = "op-pend".to_owned();
                             keys.push(pick(&mut rng, OP_PEND_OPS).to_owned());
-                            if fuzz_xorshift(&mut rng).is_multiple_of(2) {
+                            if xorshift(&mut rng).is_multiple_of(2) {
                                 keys.push(pick(&mut rng, &["2", "3"]).to_owned());
                             }
                             keys.push(pick(&mut rng, OP_PEND_TARGETS).to_owned());
-                            if fuzz_xorshift(&mut rng).is_multiple_of(3) {
+                            if xorshift(&mut rng).is_multiple_of(3) {
                                 keys.push("<Esc>".to_owned());
                             }
                         }
@@ -260,7 +252,7 @@ fn fuzz_round36_template_sessions_hold_invariants() {
                     });
                 } else if roll == 4 {
                     // IME commit path
-                    let s = ["中", "中文x", "x漢字", "ｱｲｳ", "🀄xx"][(fuzz_xorshift(&mut rng) % 5) as usize];
+                    let s = ["中", "中文x", "x漢字", "ｱｲｳ", "🀄xx"][(xorshift(&mut rng) % 5) as usize];
                     trace.push(format!("IME({s})"));
                     guarded(&mut f, &trace, "ime", |f| {
                         f.feed(["i"]);

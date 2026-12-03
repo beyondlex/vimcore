@@ -15,8 +15,7 @@
 
 mod common;
 
-use common::Fixture;
-use vimcore::buffer::VimBuffer;
+use common::{assert_fixture_addressable, Fixture};
 use vimcore::key::{Key, KeyKind, Modifiers};
 
 fn feed_ex(f: &mut Fixture, line: &str) {
@@ -24,35 +23,6 @@ fn feed_ex(f: &mut Fixture, line: &str) {
     keys.extend(line.chars().map(|c| c.to_string()));
     keys.push("<CR>".to_owned());
     f.feed(keys);
-}
-
-fn assert_addressable(f: &Fixture, context: &str) {
-    let buf = &f.buf;
-    let len = buf.len();
-    let text = f.text();
-    let cur = f.vim.cursor.offset;
-    assert!(
-        cur <= len && text.is_char_boundary(cur),
-        "{context}: cursor {cur} unaddressable (len={len}) in {text:?}"
-    );
-    for line in 0..buf.line_count() {
-        let (s, e) = (buf.line_start(line), buf.line_end(line));
-        assert!(
-            s <= e && e <= len && text.is_char_boundary(s) && text.is_char_boundary(e),
-            "{context}: line {line} range {s}..{e} broken (len={len}) in {text:?}"
-        );
-    }
-    for hl in f
-        .host
-        .highlights
-        .iter()
-        .chain(f.host.current_highlight.iter())
-    {
-        assert!(
-            hl.end <= len && text.is_char_boundary(hl.start) && text.is_char_boundary(hl.end),
-            "{context}: highlight {hl:?} unaddressable in {text:?}"
-        );
-    }
 }
 
 // ---- 1. hostile argument surfaces of :set / :sort ----------------------------
@@ -80,16 +50,16 @@ fn fuzz_set_surface() {
             let mut f = Fixture::new(target);
             let context = format!("target#{ti} set {arg:?} (s{si})");
             feed_ex(&mut f, &format!("set {arg}"));
-            assert_addressable(&f, &context);
+            assert_fixture_addressable(&f, &context);
             // after the option-surface barrage, n/ search cache must not panic on mismatch
             f.feed(["*", "n", "N"]);
-            assert_addressable(&f, &context);
+            assert_fixture_addressable(&f, &context);
         }
         // combination: stuff many items into one :set; a mid-way failure must truncate
         // (nothing after E518/E521 executes)
         let mut f = Fixture::new(target);
         feed_ex(&mut f, "set ts=8 ts= sw=2 foo ts=16");
-        assert_addressable(&f, "set combo");
+        assert_fixture_addressable(&f, "set combo");
         assert!(
             f.vim.options.tabstop == 4 || f.vim.options.tabstop == 8,
             "tabstop kept taking effect past the failed item: {}",
@@ -104,10 +74,10 @@ fn fuzz_sort_surface() {
             let mut f = Fixture::new(target);
             let context = format!("target#{ti} sort {flags:?} (f{fi})");
             feed_ex(&mut f, &format!("%sort{flags}"));
-            assert_addressable(&f, &context);
+            assert_fixture_addressable(&f, &context);
             // after sorting reorders lines, changelist/jumplist must stay addressable
             f.feed(["g", ";", "g", ";"]);
-            assert_addressable(&f, &context);
+            assert_fixture_addressable(&f, &context);
         }
     }
 }
@@ -192,7 +162,7 @@ fn fuzz_host_events_interleaved_with_keys_hold_invariants() {
                     f.feed(["2", "@", "a"]);
                 }
             }
-            assert_addressable(&f, &format!("{context} step#{step}"));
+            assert_fixture_addressable(&f, &format!("{context} step#{step}"));
             // the is_idle-vs-mode contract (round23 F): an open prompt must never report idle
             if matches!(f.vim.mode(), vimcore::mode::Mode::CommandLine { .. }) {
                 assert!(
@@ -204,9 +174,9 @@ fn fuzz_host_events_interleaved_with_keys_hold_invariants() {
         // closing invariant: after Esc returns to normal, the engine is addressable
         // and can keep editing
         f.feed(["<Esc>", "<Esc>", "g", "g"]);
-        assert_addressable(&f, &context);
+        assert_fixture_addressable(&f, &context);
         f.feed(["x"]);
-        assert_addressable(&f, &context);
+        assert_fixture_addressable(&f, &context);
     }
 }
 

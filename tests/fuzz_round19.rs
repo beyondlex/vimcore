@@ -21,17 +21,9 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, xorshift};
 use vimcore::buffer::VimBuffer;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 // 16 seeds × 60 rounds × 120 steps ≈ 115k steps (same budget as round13-17)
 const SEEDS: u64 = 16;
@@ -278,20 +270,20 @@ fn fuzz_round19_d_c_line_model_holds_invariants() {
                 f.feed(["x"]);
             }
             for step in 0..STEPS {
-                rng = fuzz_xorshift(&mut rng);
+                rng = xorshift(&mut rng);
                 let key = KEYS[(rng as usize) % KEYS.len()];
                 if let Some(event) = key.strip_prefix("host:") {
                     match event {
                         "click" => {
-                            rng = fuzz_xorshift(&mut rng);
+                            rng = xorshift(&mut rng);
                             let off = (rng as usize)
                                 % (f.buf.len() + 1);
                             f.vim.set_cursor_offset(&f.buf, off);
                         }
                         "drag" => {
-                            rng = fuzz_xorshift(&mut rng);
+                            rng = xorshift(&mut rng);
                             let a = (rng as usize) % (f.buf.len() + 1);
-                            rng = fuzz_xorshift(&mut rng);
+                            rng = xorshift(&mut rng);
                             let b = (rng as usize) % (f.buf.len() + 1);
                             f.vim.set_visual_range(&f.buf, a, b);
                         }
@@ -300,7 +292,7 @@ fn fuzz_round19_d_c_line_model_holds_invariants() {
                             f.type_text("x中");
                         }
                         "ime_replace" => {
-                            rng = fuzz_xorshift(&mut rng);
+                            rng = xorshift(&mut rng);
                             let start = f.vim.cursor.offset
                                 .min(f.buf.len().saturating_sub(1));
                             f.ime_replace(start..f.buf.len(), "替换");
@@ -313,7 +305,7 @@ fn fuzz_round19_d_c_line_model_holds_invariants() {
                 // 1/16 chance per step to reset the buffer (this round's D/C line model
                 // is highly sensitive to buffer shape — short-line/sole-line/eol shapes
                 // must rotate at high frequency)
-                rng = fuzz_xorshift(&mut rng);
+                rng = xorshift(&mut rng);
                 if rng % 16 == 0 {
                     buffer_reset_when_idle(&mut f, rng >> 8);
                 }
@@ -369,7 +361,7 @@ fn fuzz_dot_replay_of_d_c_shapes() {
         let mut rng = seed.wrapping_mul(0x2545F4914F6CDD1D) | 1;
         let mut f = Fixture::new("l1\nl2\nl3\nl4\n");
         for _ in 0..40 {
-            rng = fuzz_xorshift(&mut rng);
+            rng = xorshift(&mut rng);
             match rng % 4 {
                 0 => {
                     f.feed(["D"]);
@@ -386,7 +378,7 @@ fn fuzz_dot_replay_of_d_c_shapes() {
                     f.feed(["."]);
                 }
             }
-            rng = fuzz_xorshift(&mut rng);
+            rng = xorshift(&mut rng);
             if rng % 8 == 0 {
                 buffer_reset_when_idle(&mut f, rng >> 4);
             }

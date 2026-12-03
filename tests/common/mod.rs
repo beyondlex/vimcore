@@ -351,6 +351,56 @@ impl Fixture {
 }
 
 /// Convenience: run `keys` from `(line, col)` and return the fixture.
+/// Deterministic xorshift64 PRNG shared by the fuzz lanes (each lane used
+/// to carry its own byte-identical copy).
+pub fn xorshift(state: &mut u64) -> u64 {
+    let mut x = *state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    x
+}
+
+/// Assert a byte offset is addressable in `text`: within bounds and on a
+/// char boundary (the buffer end counts as a boundary).
+pub fn assert_addressable(what: &str, off: usize, text: &str, ctx: &str) {
+    assert!(
+        off <= text.len() && (off == text.len() || text.is_char_boundary(off)),
+        "{ctx}: {what} offset {off} not addressable in {text:?}"
+    );
+}
+
+/// Whole-engine addressability invariant: the cursor, every line range and
+/// every published highlight lie on a char boundary within the buffer.
+pub fn assert_fixture_addressable(f: &Fixture, context: &str) {
+    let len = f.buf.len();
+    let text = f.text();
+    let cur = f.vim.cursor.offset;
+    assert!(
+        cur <= len && text.is_char_boundary(cur),
+        "{context}: cursor {cur} unaddressable (len={len}) in {text:?}"
+    );
+    for line in 0..f.buf.line_count() {
+        let (s, e) = (f.buf.line_start(line), f.buf.line_end(line));
+        assert!(
+            s <= e && e <= len && text.is_char_boundary(s) && text.is_char_boundary(e),
+            "{context}: line {line} range {s}..{e} broken (len={len}) in {text:?}"
+        );
+    }
+    for hl in f
+        .host
+        .highlights
+        .iter()
+        .chain(f.host.current_highlight.iter())
+    {
+        assert!(
+            hl.end <= len && text.is_char_boundary(hl.start) && text.is_char_boundary(hl.end),
+            "{context}: highlight {hl:?} unaddressable in {text:?}"
+        );
+    }
+}
+
 pub fn edit(initial: &str, line: usize, col: usize, keys: &[&str]) -> Fixture {
     let mut f = Fixture::at(initial, line, col);
     f.feed(keys);

@@ -23,17 +23,9 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, xorshift, assert_addressable};
 use vimcore::key::parse_key_sequence;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 const KEYS: &[&str] = &[
     // new this round: history browsing and search
@@ -258,14 +250,6 @@ const KEYS: &[&str] = &[
     "\"_dd",
 ];
 
-/// Check that an offset is addressable in `text` (a char boundary or the end).
-fn assert_addressable(what: &str, off: usize, text: &str, ctx: &str) {
-    assert!(
-        off <= text.len() && (off == text.len() || text.is_char_boundary(off)),
-        "{ctx}: {what} offset {off} not addressable in {text:?}"
-    );
-}
-
 #[test]
 fn fuzz_round10_holds_invariants() {
     let buffers = [
@@ -290,19 +274,19 @@ fn fuzz_round10_holds_invariants() {
         for round in 0..100 {
             let initial = buffers[round % buffers.len()];
             let mut f = common::Fixture::new(initial);
-            let cur = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+            let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
             f.vim.set_cursor_offset(&f.buf, cur);
             for step in 0..160 {
-                let k = KEYS[(fuzz_xorshift(&mut state) as usize) % KEYS.len()];
+                let k = KEYS[(xorshift(&mut state) as usize) % KEYS.len()];
                 for key in parse_key_sequence(k) {
                     f.feed_raw(key);
                 }
                 // IME typing path: random injection in insert/replace mode
                 // (including multiline text, going through autoindent expansion)
                 if matches!(f.vim.mode(), vimcore::Mode::Insert | vimcore::Mode::Replace)
-                    && fuzz_xorshift(&mut state).is_multiple_of(4)
+                    && xorshift(&mut state).is_multiple_of(4)
                 {
-                    if fuzz_xorshift(&mut state).is_multiple_of(3) {
+                    if xorshift(&mut state).is_multiple_of(3) {
                         f.type_text("a\nb中");
                     } else {
                         f.type_text("t中x");
@@ -310,8 +294,8 @@ fn fuzz_round10_holds_invariants() {
                 }
                 // host clicks: random landing points (deliberately including
                 // non-char boundaries — the entry must floor)
-                if fuzz_xorshift(&mut state).is_multiple_of(11) {
-                    let raw = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 2);
+                if xorshift(&mut state).is_multiple_of(11) {
+                    let raw = (xorshift(&mut state) as usize) % (f.text().len() + 2);
                     f.vim.set_cursor_offset(&f.buf, raw);
                 }
                 let ctx = format!("seed {seed} round {round} step {step} key {k}");
@@ -406,11 +390,11 @@ fn ex_argument_fuzz_holds() {
         let mut state = 0xDEADBEEF ^ seed.wrapping_mul(0x9E37_79B9);
         for round in 0..40 {
             let mut f = Fixture::new(buffers[round % buffers.len()]);
-            let cur = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+            let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
             f.vim.set_cursor_offset(&f.buf, cur);
             // run a random 1-4 Ex commands in sequence
-            for _ in 0..1 + fuzz_xorshift(&mut state) % 4 {
-                let cmd = cmds[(fuzz_xorshift(&mut state) as usize) % cmds.len()];
+            for _ in 0..1 + xorshift(&mut state) % 4 {
+                let cmd = cmds[(xorshift(&mut state) as usize) % cmds.len()];
                 for c in cmd.chars() {
                     let key = if c == '\n' {
                         vimcore::key::Key::named("enter")

@@ -15,19 +15,11 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, xorshift, assert_addressable};
 use vimcore::state::Ctx;
 use vimcore::buffer::VimBuffer;
 use vimcore::key::parse_key_sequence;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 const DRAG_EVENTS: bool = true;
 // 16 seeds × 60 rounds × 120 steps ≈ 115k steps: enough key-table rotation, while keeping
@@ -191,14 +183,6 @@ const KEYS: &[&str] = &[
     "\"_dd",
 ];
 
-/// Check that an offset is addressable (char boundary or end) in `text`.
-fn assert_addressable(what: &str, off: usize, text: &str, ctx: &str) {
-    assert!(
-        off <= text.len() && (off == text.len() || text.is_char_boundary(off)),
-        "{ctx}: {what} offset {off} not addressable in {text:?}"
-    );
-}
-
 /// Same predicate as [`assert_addressable`], for batch paths that decide first and
 /// format later (`last_matches` can reach 10k entries; per-entry formatting is the
 /// dominant fuzz cost).
@@ -270,7 +254,7 @@ fn fuzz_round13_holds_invariants() {
         for round in 0..ROUNDS {
             let initial = buffers[round % buffers.len()];
             let mut f = common::Fixture::new(initial);
-            let cur = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+            let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
             f.vim.set_cursor_offset(&f.buf, cur);
             // A self-recursive macro (qa…@a…q then @a) fills the 100k-key pipeline budget;
             // per-edit full-file hlsearch rescans + host 10k-entry highlight copies drag each
@@ -287,27 +271,27 @@ fn fuzz_round13_holds_invariants() {
                     f = common::Fixture::new(initial);
                     f.vim.set_hlsearch_live_update(false);
                 }
-                let k = KEYS[(fuzz_xorshift(&mut state) as usize) % KEYS.len()];
+                let k = KEYS[(xorshift(&mut state) as usize) % KEYS.len()];
                 for key in parse_key_sequence(k) {
                     f.feed_raw(key);
                 }
                 if matches!(f.vim.mode(), vimcore::Mode::Insert | vimcore::Mode::Replace)
-                    && fuzz_xorshift(&mut state).is_multiple_of(4)
+                    && xorshift(&mut state).is_multiple_of(4)
                 {
-                    if fuzz_xorshift(&mut state).is_multiple_of(3) {
+                    if xorshift(&mut state).is_multiple_of(3) {
                         f.type_text("a\nb中");
                     } else {
                         f.type_text("t中x");
                     }
                 }
                 // Host mouse event: click (must keep the anchor in visual mode) or drag selection
-                if fuzz_xorshift(&mut state).is_multiple_of(9) {
-                    let raw = (fuzz_xorshift(&mut state) as usize) % (f.buf.len() + 2);
+                if xorshift(&mut state).is_multiple_of(9) {
+                    let raw = (xorshift(&mut state) as usize) % (f.buf.len() + 2);
                     f.vim.set_cursor_offset(&f.buf, raw);
                 }
-                if DRAG_EVENTS && fuzz_xorshift(&mut state).is_multiple_of(23) {
-                    let a = (fuzz_xorshift(&mut state) as usize) % (f.buf.len() + 1);
-                    let b = (fuzz_xorshift(&mut state) as usize) % (f.buf.len() + 1);
+                if DRAG_EVENTS && xorshift(&mut state).is_multiple_of(23) {
+                    let a = (xorshift(&mut state) as usize) % (f.buf.len() + 1);
+                    let b = (xorshift(&mut state) as usize) % (f.buf.len() + 1);
                     f.vim.set_visual_range(&f.buf, a, b);
                 }
                 let refreshed = step % 16 == 0;
@@ -338,10 +322,10 @@ fn fuzz_round13_semantic_invariants() {
         "single",
     ];
     for round in 0..300u64 {
-        let initial = buffers[(fuzz_xorshift(&mut state) as usize) % buffers.len()];
+        let initial = buffers[(xorshift(&mut state) as usize) % buffers.len()];
         let mut f = common::Fixture::new(initial);
         for step in 0..60 {
-            let k = KEYS[(fuzz_xorshift(&mut state) as usize) % KEYS.len()];
+            let k = KEYS[(xorshift(&mut state) as usize) % KEYS.len()];
             for key in parse_key_sequence(k) {
                 f.feed_raw(key);
             }
@@ -349,7 +333,7 @@ fn fuzz_round13_semantic_invariants() {
             // Invariant 1: visual + click → anchor retained
             if matches!(f.vim.mode(), vimcore::Mode::Visual { .. }) {
                 if let Some(anchor_before) = f.vim.visual_selection().map(|(a, _, _)| a) {
-                    let click = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+                    let click = (xorshift(&mut state) as usize) % (f.text().len() + 1);
                     f.vim.set_cursor_offset(&f.buf, click);
                     let sel = f.vim.visual_selection();
                     assert_eq!(

@@ -13,19 +13,11 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, xorshift};
 use vimcore::buffer::VimBuffer;
 use vimcore::key::Key;
 use vimcore::state::Ctx;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 // 16 seeds × 50 rounds × 100 steps = 80k steps (same order as round13-19)
 const SEEDS: u64 = 16;
@@ -115,21 +107,21 @@ fn invariants_hold(f: &Fixture) -> Result<(), String> {
 /// One command-line burst: prompt + several malicious chars + a finishing key.
 fn cmdline_burst(f: &mut Fixture, rng: &mut u64, prompt: char, trace: &mut Vec<String>) {
     let mut keys: Vec<String> = vec![prompt.to_string()];
-    let n = (fuzz_xorshift(rng) % 24) as usize + 1;
+    let n = (xorshift(rng) % 24) as usize + 1;
     for _ in 0..n {
         // 1/6 chance per step to inject a <...> editing key, otherwise take a char from the alphabet
-        if fuzz_xorshift(rng).is_multiple_of(6) {
+        if xorshift(rng).is_multiple_of(6) {
             keys.push(
                 ["<BS>", "<C-w>", "<C-u>", "<up>", "<down>", "<left>", "<right>", "<Esc>", "<Tab>"]
-                    [(fuzz_xorshift(rng) % 9) as usize]
+                    [(xorshift(rng) % 9) as usize]
                     .to_owned(),
             );
         } else {
-            keys.push(EX_ALPHABET[(fuzz_xorshift(rng) as usize) % EX_ALPHABET.len()].to_string());
+            keys.push(EX_ALPHABET[(xorshift(rng) as usize) % EX_ALPHABET.len()].to_string());
         }
     }
     // 2/3 chance to execute with Enter, otherwise cancel with Esc (both tail paths' accounting get bombed)
-    keys.push(if !fuzz_xorshift(rng).is_multiple_of(3) {
+    keys.push(if !xorshift(rng).is_multiple_of(3) {
         "<CR>".to_owned()
     } else {
         "<Esc>".to_owned()
@@ -155,13 +147,13 @@ fn fuzz_round20_cmdline_face_holds_invariants() {
             let mut f = Fixture::new(BUFFERS[((seed as usize) + round) % BUFFERS.len()]);
             let mut trace: Vec<String> = Vec::new();
             for _ in 0..STEPS {
-                if fuzz_xorshift(&mut rng).is_multiple_of(20) {
-                    let r = fuzz_xorshift(&mut rng);
+                if xorshift(&mut rng).is_multiple_of(20) {
+                    let r = xorshift(&mut rng);
                     if buffer_reset_when_idle(&mut f, r) {
                         trace.push(format!("RESET {}", (r as usize) % BUFFERS.len()));
                     }
                 }
-                let roll = fuzz_xorshift(&mut rng) % 100;
+                let roll = xorshift(&mut rng) % 100;
                 if roll < 34 {
                     trace.push("burst :".into());
                     cmdline_burst(&mut f, &mut rng, ':', &mut trace);

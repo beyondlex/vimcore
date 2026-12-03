@@ -13,18 +13,10 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, xorshift, assert_addressable};
 use vimcore::buffer::VimBuffer;
 use vimcore::key::parse_key_sequence;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 const KEYS: &[&str] = &[
     // New this round: Ex-range offset chains and multibyte marks (fixed paths)
@@ -197,14 +189,6 @@ const KEYS: &[&str] = &[
     "\"_dd",
 ];
 
-/// Verify an offset is addressable in `text` (a char boundary or the end).
-fn assert_addressable(what: &str, off: usize, text: &str, ctx: &str) {
-    assert!(
-        off <= text.len() && (off == text.len() || text.is_char_boundary(off)),
-        "{ctx}: {what} offset {off} not addressable in {text:?}"
-    );
-}
-
 #[test]
 fn fuzz_round12_holds_invariants() {
     let buffers = [
@@ -230,24 +214,24 @@ fn fuzz_round12_holds_invariants() {
         for round in 0..100 {
             let initial = buffers[round % buffers.len()];
             let mut f = common::Fixture::new(initial);
-            let cur = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+            let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
             f.vim.set_cursor_offset(&f.buf, cur);
             for step in 0..160 {
-                let k = KEYS[(fuzz_xorshift(&mut state) as usize) % KEYS.len()];
+                let k = KEYS[(xorshift(&mut state) as usize) % KEYS.len()];
                 for key in parse_key_sequence(k) {
                     f.feed_raw(key);
                 }
                 if matches!(f.vim.mode(), vimcore::Mode::Insert | vimcore::Mode::Replace)
-                    && fuzz_xorshift(&mut state).is_multiple_of(4)
+                    && xorshift(&mut state).is_multiple_of(4)
                 {
-                    if fuzz_xorshift(&mut state).is_multiple_of(3) {
+                    if xorshift(&mut state).is_multiple_of(3) {
                         f.type_text("a\nb中");
                     } else {
                         f.type_text("t中x");
                     }
                 }
-                if fuzz_xorshift(&mut state).is_multiple_of(11) {
-                    let raw = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 2);
+                if xorshift(&mut state).is_multiple_of(11) {
+                    let raw = (xorshift(&mut state) as usize) % (f.text().len() + 2);
                     f.vim.set_cursor_offset(&f.buf, raw);
                 }
                 let ctx = format!("seed {seed} round {round} step {step} key {k}");
@@ -287,20 +271,20 @@ fn ex_range_garbage_never_panics() {
     let mut state: u64 = 0xCAFE_0001;
     for round in 0..600 {
         let mut line = String::from(":");
-        let addr_a = addresses[(fuzz_xorshift(&mut state) as usize) % addresses.len()];
+        let addr_a = addresses[(xorshift(&mut state) as usize) % addresses.len()];
         line.push_str(addr_a);
-        if fuzz_xorshift(&mut state).is_multiple_of(2) {
-            line.push_str(seps[(fuzz_xorshift(&mut state) as usize) % seps.len()]);
-            let addr_b = addresses[(fuzz_xorshift(&mut state) as usize) % addresses.len()];
+        if xorshift(&mut state).is_multiple_of(2) {
+            line.push_str(seps[(xorshift(&mut state) as usize) % seps.len()]);
+            let addr_b = addresses[(xorshift(&mut state) as usize) % addresses.len()];
             line.push_str(addr_b);
         }
-        let off = offsets[(fuzz_xorshift(&mut state) as usize) % offsets.len()];
+        let off = offsets[(xorshift(&mut state) as usize) % offsets.len()];
         line.push_str(off);
-        if fuzz_xorshift(&mut state).is_multiple_of(3) {
-            let off2 = offsets[(fuzz_xorshift(&mut state) as usize) % offsets.len()];
+        if xorshift(&mut state).is_multiple_of(3) {
+            let off2 = offsets[(xorshift(&mut state) as usize) % offsets.len()];
             line.push_str(off2);
         }
-        let cmd = commands[(fuzz_xorshift(&mut state) as usize) % commands.len()];
+        let cmd = commands[(xorshift(&mut state) as usize) % commands.len()];
         line.push_str(cmd);
         let mut f = Fixture::new(buffers[round % buffers.len()]);
         f.vim.set_cursor_offset(&f.buf, 2.min(f.text().len()));

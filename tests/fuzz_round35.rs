@@ -17,18 +17,10 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, xorshift};
 use vimcore::buffer::VimBuffer;
 use vimcore::state::Ctx;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 const SEEDS: u64 = 48;
 const ROUNDS: usize = 48;
@@ -177,17 +169,17 @@ fn fuzz_round35_ex_assembly_and_weird_buffers_hold_invariants() {
             let mut f = Fixture::new(BUFFERS[((seed as usize) * 3 + round) % BUFFERS.len()]);
             let mut trace: Vec<String> = Vec::new();
             for _ in 0..STEPS {
-                if fuzz_xorshift(&mut rng).is_multiple_of(12) {
-                    let r = fuzz_xorshift(&mut rng);
+                if xorshift(&mut rng).is_multiple_of(12) {
+                    let r = xorshift(&mut rng);
                     if reset_when_idle(&mut f, r) {
                         trace.push(format!("RESET {}", (r as usize) % BUFFERS.len()));
                     }
                 }
-                let roll = fuzz_xorshift(&mut rng) % 10;
+                let roll = xorshift(&mut rng) % 10;
                 if roll < 2 {
                     // Randomly assemble one Ex line: address part × command part
-                    let head = EX_HEADS[(fuzz_xorshift(&mut rng) as usize) % EX_HEADS.len()];
-                    let cmd = EX_CMDS[(fuzz_xorshift(&mut rng) as usize) % EX_CMDS.len()];
+                    let head = EX_HEADS[(xorshift(&mut rng) as usize) % EX_HEADS.len()];
+                    let cmd = EX_CMDS[(xorshift(&mut rng) as usize) % EX_CMDS.len()];
                     let line = format!("{head}{cmd}");
                     trace.push(format!(":{line}"));
                     let mut keys: Vec<String> = vec![":".to_owned()];
@@ -201,7 +193,7 @@ fn fuzz_round35_ex_assembly_and_weird_buffers_hold_invariants() {
                     report_panic(&guard, seed, round, &format!(":{line}"), &trace);
                 } else if roll == 2 {
                     // IME commit path: commit a whole CJK run inside an insert session
-                    let s = ["中", "中文x", "x漢字", "ｱｲｳ"][(fuzz_xorshift(&mut rng) % 4) as usize];
+                    let s = ["中", "中文x", "x漢字", "ｱｲｳ"][(xorshift(&mut rng) % 4) as usize];
                     trace.push(format!("IME({s})"));
                     let guard = std::panic::AssertUnwindSafe(|| {
                         f.feed(["i"]);
@@ -218,7 +210,7 @@ fn fuzz_round35_ex_assembly_and_weird_buffers_hold_invariants() {
                     let g = std::panic::catch_unwind(guard);
                     report_panic(&g, seed, round, &format!("IME({s})"), &trace);
                 } else {
-                    let k = KEYS[(fuzz_xorshift(&mut rng) as usize) % KEYS.len()];
+                    let k = KEYS[(xorshift(&mut rng) as usize) % KEYS.len()];
                     trace.push(k.to_owned());
                     let guard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         f.feed([k]);

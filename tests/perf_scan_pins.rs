@@ -394,7 +394,7 @@ fn an_invalid_pattern_is_not_memoized() {
 #[test]
 fn compiled_memo_is_bounded_and_recycles_without_changing_results() {
     let buf = BufferView::from_text("a b c d e f g h i j\n");
-    let mut vim = VimState::new();
+    let vim = VimState::new();
     for pattern in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"] {
         assert_eq!(
             search::all_matches(&vim, &buf, pattern).len(),

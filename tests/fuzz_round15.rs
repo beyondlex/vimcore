@@ -19,18 +19,10 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, xorshift, assert_addressable};
 use vimcore::buffer::VimBuffer;
 use vimcore::state::Ctx;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 // 16 seeds × 60 rounds × 120 steps ≈ 115k steps (same budget as round13/14)
 const SEEDS: u64 = 16;
@@ -210,13 +202,6 @@ const KEYS: &[&str] = &[
     "<C-c>",
 ];
 
-fn assert_addressable(what: &str, off: usize, text: &str, ctx: &str) {
-    assert!(
-        off <= text.len() && (off == text.len() || text.is_char_boundary(off)),
-        "{ctx}: {what} offset {off} is not addressable in {text:?}"
-    );
-}
-
 fn check_invariants(f: &Fixture, text: &str, ctx: &str) {
     assert_addressable("cursor", f.vim.cursor_offset(), text, ctx);
     for (name, off) in f.vim.marks.items() {
@@ -274,7 +259,7 @@ fn fuzz_round15_holds_invariants() {
                     true,
                 );
             }
-            let cur = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+            let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
             f.vim.set_cursor_offset(&f.buf, cur);
             f.vim.set_hlsearch_live_update(false);
             for step in 0..STEPS {
@@ -290,7 +275,7 @@ fn fuzz_round15_holds_invariants() {
                         );
                     }
                 }
-                let idx = (fuzz_xorshift(&mut state) as usize) % KEYS.len();
+                let idx = (xorshift(&mut state) as usize) % KEYS.len();
                 let seq = vimcore::key::parse_key_sequence(KEYS[idx]);
                 for key in seq {
                     let mut ctx = Ctx {
@@ -314,13 +299,13 @@ fn fuzz_round15_huge_counts_terminate() {
     let mut state: u64 = 0xBEE5_2026;
     let start = std::time::Instant::now();
     for _ in 0..300 {
-        let initial = buffers[(fuzz_xorshift(&mut state) as usize) % buffers.len()];
+        let initial = buffers[(xorshift(&mut state) as usize) % buffers.len()];
         let mut f = common::Fixture::new(initial);
-        let cur = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+        let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
         f.vim.set_cursor_offset(&f.buf, cur);
-        let count = (fuzz_xorshift(&mut state) % 1_000_000_000) + 1;
+        let count = (xorshift(&mut state) % 1_000_000_000) + 1;
         let count_str = count.to_string();
-        let motion = ["e", "}", ")", "b", "%", "1%"][(fuzz_xorshift(&mut state) as usize) % 6];
+        let motion = ["e", "}", ")", "b", "%", "1%"][(xorshift(&mut state) as usize) % 6];
         let mut keys: Vec<String> = count_str.chars().map(|c| c.to_string()).collect();
         keys.push(motion.to_string());
         f.feed(keys);

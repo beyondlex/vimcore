@@ -14,18 +14,10 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, xorshift};
 use vimcore::buffer::VimBuffer;
 use vimcore::state::Ctx;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 const SEEDS: u64 = 12;
 const ROUNDS: usize = 40;
@@ -110,13 +102,13 @@ fn fuzz_round33_nested_macros_and_registers_hold_invariants() {
             let mut f = Fixture::new(BUFFERS[((seed as usize) + round) % BUFFERS.len()]);
             let mut trace: Vec<String> = Vec::new();
             for _ in 0..STEPS {
-                if fuzz_xorshift(&mut rng).is_multiple_of(16) {
-                    let r = fuzz_xorshift(&mut rng);
+                if xorshift(&mut rng).is_multiple_of(16) {
+                    let r = xorshift(&mut rng);
                     if buffer_reset_when_idle(&mut f, r) {
                         trace.push(format!("RESET {}", (r as usize) % BUFFERS.len()));
                     }
                 }
-                let k = MACRO_KEYS[(fuzz_xorshift(&mut rng) as usize) % MACRO_KEYS.len()];
+                let k = MACRO_KEYS[(xorshift(&mut rng) as usize) % MACRO_KEYS.len()];
                 trace.push(k.to_owned());
                 if k.chars().count() == 1 && k.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && rand_pick(&mut rng, 4) {
                     // A single lowercase ASCII letter has a 1/4 chance of entering an insert
@@ -141,5 +133,5 @@ fn fuzz_round33_nested_macros_and_registers_hold_invariants() {
 }
 
 fn rand_pick(rng: &mut u64, modulo: u64) -> bool {
-    fuzz_xorshift(rng).is_multiple_of(modulo)
+    xorshift(rng).is_multiple_of(modulo)
 }

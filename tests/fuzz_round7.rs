@@ -7,17 +7,10 @@
 //! stored offsets always addressable.
 
 mod common;
+use common::xorshift;
 
 use vimcore::key::parse_key_sequence;
 
-fn fuzz_xorshift(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
 
 const KEYS: &[&str] = &[
     "h", "j", "k", "l", "w", "b", "e", "0", "$", "^", "g", "G", "d", "c", "y", "p", "P", "x", "X",
@@ -51,16 +44,16 @@ fn fuzz_multi_seed_holds_invariants() {
         for round in 0..120 {
             let initial = buffers[round % buffers.len()];
             let mut f = common::Fixture::new(initial);
-            let cur = (fuzz_xorshift(&mut state) as usize) % (f.text().len() + 1);
+            let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
             f.vim.set_cursor_offset(&f.buf, cur);
             for step in 0..160 {
-                let k = KEYS[(fuzz_xorshift(&mut state) as usize) % KEYS.len()];
+                let k = KEYS[(xorshift(&mut state) as usize) % KEYS.len()];
                 for key in parse_key_sequence(k) {
                     f.feed_raw(key);
                 }
                 // IME typing path: random composed-text injection in insert/replace mode
                 if matches!(f.vim.mode(), vimcore::Mode::Insert | vimcore::Mode::Replace)
-                    && fuzz_xorshift(&mut state).is_multiple_of(4)
+                    && xorshift(&mut state).is_multiple_of(4)
                 {
                     f.type_text("tx中");
                 }
