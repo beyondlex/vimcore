@@ -9,7 +9,8 @@ use std::collections::HashMap;
 pub enum RegisterKind {
     Charwise,
     Linewise,
-    /// Reserved for visual-block puts.
+    /// Visual-block text: rows stored `\n`-separated, each row's byte length
+    /// decided at put time by the block's columns (`:h blockwise-register`).
     Blockwise,
 }
 

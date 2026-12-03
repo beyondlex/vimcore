@@ -216,10 +216,10 @@ impl Options {
         }
     }
 
-    /// `:set name=value` for numeric options. Values are capped: tabstop and
-    /// shiftwidth feed `" ".repeat(n)`-shaped indent synthesis (insert Tab,
-    /// `>>`), and a typo like `:set sw=99999999999` must not hand the host a
-    /// gigabyte allocation. 1e6 columns is far past any real use; vim caps
+    /// `:set name=value` for numeric options. Values are capped so a typo like
+    /// `:set sw=99999999999` cannot hand the host a gigabyte allocation
+    /// (`shiftwidth`/`textwidth`/`scrolloff` cap at 1e6; `tabstop` at 9999
+    /// because it feeds `" ".repeat(n)`-shaped indent synthesis). vim caps
     /// these options at 2^31-1 instead (documented divergence).
     ///
     /// Errors carry vim's message: `ts=0` is E487 "Argument must be

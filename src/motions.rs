@@ -412,10 +412,13 @@ impl Motion {
                         // width-0 chars (combining marks) are not landing
                         // spots: they attach to the base before them, and a
                         // cursor parked there would let `x` split the cluster.
-                        // Blank check is is_whitespace (U+3000 trailing pad
-                        // is blank to vim's g_ too)
+                        // Blank is vim's VIM_ISWHITE (space/tab ONLY): U+3000
+                        // and NBSP are ordinary characters to `g_`, so it
+                        // parks ON them (oracle: `a　` + g_ lands on the
+                        // U+3000, not on `a`).
                         Some(c)
-                            if !c.is_whitespace() && crate::buffer::char_display_width(c) > 0 =>
+                            if !matches!(c, ' ' | '\t')
+                                && crate::buffer::char_display_width(c) > 0 =>
                         {
                             o = prev;
                             break;
@@ -591,8 +594,9 @@ impl Motion {
                 }
                 MotionResult::new(o, MotionKind::Exclusive)
             }
-            // ): next sentence end. Divergence from vim: only `.!?` single
-            // chars end sentences here — no `...` or newline-follow rules.
+            // ): beginning of the next sentence. Divergence from vim: only
+            // `.!?` single chars end sentences here — no `...` or
+            // newline-follow rules.
             Motion::SentenceNext => {
                 let mut o = vim.cursor.offset;
                 for _ in 0..count {
@@ -604,7 +608,8 @@ impl Motion {
                 }
                 MotionResult::new(o, MotionKind::Exclusive)
             }
-            // (: previous sentence end (same divergence as `)`)
+            // (: beginning of the current/previous sentence (same divergence
+            // as `)`)
             Motion::SentencePrev => {
                 let mut o = vim.cursor.offset;
                 for _ in 0..count {

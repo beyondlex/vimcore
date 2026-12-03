@@ -68,8 +68,9 @@ impl Marks {
         v
     }
 
-    /// Delete a mark (`:delmarks`); the specials (`'<'>gv` pair) are NOT
-    /// deletable through this path — only named marks and `^`/`.`.
+    /// Delete a mark (`:delmarks`). Accepts named marks and the `^`/`.`/`[`/`]`
+    /// specials; the visual pair (`<`/`>`/`gv`) is not deletable through this
+    /// path.
     pub fn remove(&mut self, name: char) {
         self.offsets.remove(&name);
     }
