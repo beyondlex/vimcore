@@ -28,10 +28,15 @@ are not re-litigated:
 - "signed radix literals run the sign the wrong way" — false. `-0x1f`+C-a is
   already `-0x20`. The REAL defect next door: `0x0`+C-x went negative and
   `-0x0`+C-x emitted a second minus (fixed in `replace_number`).
-- "`:s` accepts a no-op `r` flag" — `r` does select the last-USED pattern in
-  vim, but every probe that could distinguish it also needed the replacement
-  pattern's own `~`/`&` handling, and the two slots coincide in the cases
-  that matter here. Left as-is (documented, not silently broken).
+- "`:s` accepts a no-op `r` flag" — TRUE and now fixed, but only for the
+  BARE `:s {flags}` form. With an explicit delimiter (`s//rep/`) vim's
+  `search_regcomp` takes the last-used pattern either way, so `r` there is
+  indistinguishable (every early probe coincided). The distinguishing shape
+  is `:s r` after `/foo`: bare `:s` re-uses the substitute pattern (`bar`),
+  `:s r` uses the search pattern (`foo`). The engine now keeps a resolved
+  `last_substitute_pattern` slot and reads it (or the search slot for `r`)
+  in `repeat_substitute`; the flush flag/count tail (`:s g`, `:s 2`) is
+  accepted instead of E146.
 - "`:marks aB` filters greedily" — matches vim's per-character
   `vim_strchr(arg, c)` exactly (oracle re-run: `a` and `B` rows both print).
 - "visual `p` keeps the selection with an empty register" — the OLD pin was

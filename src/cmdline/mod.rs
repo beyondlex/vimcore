@@ -158,6 +158,12 @@ pub struct Cmdline {
     /// bare `:s` repeat. Stored when the command PARSES (even on E486 — vim
     /// retries the same command and reports the same miss).
     pub last_substitute: Option<String>,
+    /// The PATTERN the last substitute actually used, with an empty `:s//`
+    /// already resolved against the last search (`@/`). A bare `:s {flags}`
+    /// re-run uses THIS, not `@/`: vim's `spats[RE_SUBST]` — a search in
+    /// between (`/other`, then `:s g`) must not hijack the substitute
+    /// pattern. Set next to [`Self::last_substitute`].
+    pub last_substitute_pattern: Option<String>,
     /// Count typed before the `/`/`?` prompt (`3/foo` = 3rd match from the
     /// cursor — vim 9.1 probe). Consumed by the executing Enter; a cancelled
     /// prompt drops it (probe: `2/x<Esc>` then `x` deletes ONE char — the

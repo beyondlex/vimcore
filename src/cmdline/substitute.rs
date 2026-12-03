@@ -69,6 +69,78 @@ impl VimState {
         self.ex_substitute(ctx, line, range);
     }
 
+    /// The repeat forms of `:s`: bare `:s` and the `:s {flags}` /
+    /// `:s {count}{flags}` tail (`ex_cmds.c` do_sub's `old_sub` path).
+    ///
+    /// vim replays the LAST SUBSTITUTE PATTERN and replacement, keeps only
+    /// the flags typed on the repeat, and — once ANY substitution has run —
+    /// treats the re-run as its own substitute (`pat_save == RE_SUBST`). So
+    /// the pattern is [`Cmdline::last_substitute_pattern`], not the live
+    /// search slot: `/other` between two `:s` commands must not change what
+    /// the second one matches (`:s//` with an explicit delimiter is the
+    /// different, `RE_LAST` case, handled inline in `ex_substitute`).
+    fn repeat_substitute(&mut self, ctx: &mut Ctx, tail: &str, range: (usize, usize)) -> bool {
+        // `r` = RE_LAST: the last-USED pattern (the search slot after a
+        // `/pat`, which `:s` also mirrors into) rather than the stored
+        // substitute pattern. `s//` with an explicit delimiter is always
+        // RE_LAST and does not reach here.
+        let use_last_used = tail.contains('r');
+        let fallback_pattern = if use_last_used {
+            self.search.pattern.clone()
+        } else {
+            self.cmdline.last_substitute_pattern.clone()
+        };
+        let saved = match (self.cmdline.last_substitute.clone(), fallback_pattern) {
+            (Some(last), Some(pattern)) => (last, pattern),
+            _ => {
+                // vim: E33 "No previous substitute regular expression" —
+                // even for `:s r`, the replacement string still comes from a
+                // previous substitute (oracle: `/foo` then `:s r` → E33)
+                self.report_error(ctx, "E33: No previous substitute regular expression");
+                return true;
+            }
+        };
+        let (last, pattern) = saved;
+        let replacement = self.cmdline.last_replacement.clone().unwrap_or_default();
+        let sep = '/';
+        // Only the PATTERN is a regex source that needs its separator
+        // escaped; the replacement is spliced in as raw template text.
+        let replay = format!(
+            "s{sep}{}{sep}{replacement}{sep}{tail}",
+            Self::escape_unescaped_separators(&pattern, sep)
+        );
+        // keep the stored line as-is: the replay must not overwrite it with
+        // the resolved pattern (a later `/x` + `:s g` still uses the
+        // ORIGINAL substitute pattern, exactly like vim's spats[RE_SUBST])
+        self.ex_substitute(ctx, &replay, range);
+        self.cmdline.last_substitute = Some(last);
+        self.cmdline.last_substitute_pattern = Some(pattern);
+        true
+    }
+
+    /// Escape `sep` only when it is not already backslash-escaped — the
+    /// pattern is raw regex source where `\/` must survive unchanged rather
+    /// than become `\\/`.
+    fn escape_unescaped_separators(text: &str, sep: char) -> String {
+        let mut escaped = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                escaped.push(c);
+                if let Some(&n) = chars.peek() {
+                    escaped.push(n);
+                    chars.next();
+                }
+            } else if c == sep {
+                escaped.push('\\');
+                escaped.push(c);
+            } else {
+                escaped.push(c);
+            }
+        }
+        escaped
+    }
+
     /// Drop a leading [range] the same way parse_range's scanner reads one:
     /// digits, `. $ % , ; + -` space and `'x` mark specs. Shared by
     /// [`Self::substitute_dropping_range`] and [`Self::substitute_without_flags`].
@@ -358,28 +430,28 @@ impl VimState {
             return false;
         };
         if after_s.is_empty() {
-            // bare `:s` = repeat the last substitute WITHOUT the previous
-            // flags (vim 9.1; same as `&`), on the GIVEN range — the default
-            // is the current line, but `:3,4s` after `:2,4s/a/b/` re-runs it
-            // on lines 3-4 (9.1 probe; the old replay dropped the range and
-            // always landed on the cursor line)
-            return match self.cmdline.last_substitute.clone() {
-                Some(last) => {
-                    let last = Self::substitute_without_flags(&last);
-                    self.ex_substitute(ctx, &last, range);
-                    true
-                }
-                None => {
-                    // vim: E33 "No previous substitute regular expression"
-                    self.report_error(ctx, "E33: No previous substitute regular expression");
-                    true
-                }
-            };
+            return self.repeat_substitute(ctx, "", range);
         }
         let Some(sep) = after_s.chars().next() else {
             ctx.host.bell();
             return true;
         };
+        if sep.is_whitespace() {
+            // vim's `do_sub` recognizes a flag/count tail after `s` (the
+            // `"0123456789cegriIp|\""` set): `:s r` / `:s g` / `:s 3` repeat
+            // the previous substitute with those flags. Only characters
+            // OUTSIDE that set (a letter like the `f` of `:s foo`) are a
+            // delimiter error — the old blanket E146 rejected the legal
+            // forms too.
+            let tail = after_s.trim_start();
+            let consts = "0123456789cegriIp|\"";
+            let valid = tail
+                .chars()
+                .all(|c| consts.contains(c) || c.is_whitespace());
+            if valid {
+                return self.repeat_substitute(ctx, tail, range);
+            }
+        }
         if sep == '\\' {
             // vim rejects the backslash delimiter up front: E10 "\ should be
             // followed by /, ? or &" (do_sub's check_regexp_delim; audit5
@@ -390,7 +462,8 @@ impl VimState {
         if sep.is_whitespace() {
             // whitespace can't delimit: E146 "Regular expressions can't be
             // delimited by letters" (audit5 A-9 — the engine treated the
-            // space as a separator and REALLY substituted)
+            // space as a separator and REALLY substituted). Only reached for
+            // a tail with a non-flag character (see the branch above).
             self.report_error(
                 ctx,
                 "E146: Regular expressions can't be delimited by letters",
@@ -477,11 +550,13 @@ impl VimState {
             }
             Some(n as usize)
         };
-        // `r` = RE_SEARCH: an empty pattern takes the last SEARCH pattern
-        // (not the most-recent-user). The engine's single pattern slot
-        // already holds the last search after an intervening `/pat`, so the
-        // slot read below is the same value (audit5 A-6; the flag used to
-        // E488 the whole command)
+        // `r` = "use the last USED regexp" (`which_pat = RE_LAST`). With an
+        // EXPLICIT delimiter (`s//rep/`, `s//rep/r`) vim's search_regcomp
+        // takes the last-used pattern either way, and the engine's single
+        // search slot IS that pattern, so `r` needs no special handling here
+        // (`s//` and `s//r` match the same text — oracle re-checked). The
+        // bare `:s {flags}` form, where the flag DOES matter, goes through
+        // `repeat_substitute` above.
         // a trailing count re-anchors at the range's LAST line and extends
         // DOWN (`reanchor_range`; probe 9.1: `:5s/a/X/20` on ten lines
         // replaces 5-10, `:1,3s/a/X/2` replaces 3-4)
@@ -490,7 +565,10 @@ impl VimState {
             _ => range,
         };
 
-        // an empty pattern reuses the last search, like vim
+        // An empty pattern takes the last-used search pattern (`RE_LAST`),
+        // which is the search slot after `/pat` and — because every `:s`
+        // mirrors its pattern back into that slot — the previous substitute
+        // pattern too. (`:s//` with a delimiter is this path per vim.)
         let pattern = if pattern.is_empty() {
             match self.search.pattern.clone() {
                 Some(p) => p,
@@ -528,6 +606,7 @@ impl VimState {
                 joined.push_str(&ctx.buf.line_content(line_no));
             }
             self.cmdline.last_substitute = Some(line.to_owned());
+            self.cmdline.last_substitute_pattern = Some(pattern.clone());
             self.cmdline.last_replacement = Some(replacement_raw.clone());
             self.begin_edit();
             let start = ctx.buf.line_start(first_line);
@@ -611,6 +690,7 @@ impl VimState {
         // E486, vim retries the same command and reports the same miss). The
         // raw replacement rides along for `~` in the NEXT substitute.
         self.cmdline.last_substitute = Some(line.to_owned());
+        self.cmdline.last_substitute_pattern = Some(pattern.clone());
         self.cmdline.last_replacement = Some(replacement_raw.clone());
         // `g` toggles per occurrence: `gg` cancels the global flag (audit5
         // A-11 — `contains` made any number of g's global; vim's
