@@ -239,25 +239,41 @@ impl VimState {
     ) -> bool {
         let negative = text[tok_start..].starts_with('-');
         let digits = &text[digits_start..num_end];
-        // unrepresentable literals saturate (vim errors instead; saturation
-        // at least keeps the sign from flipping through wrap)
-        let magnitude = i128::from_str_radix(digits, radix)
-            .ok()
-            .and_then(|v| i64::try_from(v).ok())
-            .unwrap_or(i64::MAX);
-        let new_value = if negative {
-            (-magnitude).saturating_add(delta)
+        let width = num_end - digits_start;
+        // vim's do_addsub strips the '-' from the REPLACED range for a
+        // prefixed literal (`0x`/`0b`/octal) and does unsigned arithmetic on
+        // the magnitude, leaving the '-' in place as ordinary text — so
+        // `-0x0` + C-x wraps to `-0xffffffffffffffff`, not a second minus.
+        // Decimal stays signed (`-99` + C-a → `-98`).
+        let (sign, magnitude) = if radix == 10 {
+            // unrepresentable literals saturate (vim errors instead;
+            // saturation at least keeps the sign from flipping through wrap)
+            let magnitude = i128::from_str_radix(digits, radix)
+                .ok()
+                .and_then(|v| i64::try_from(v).ok())
+                .unwrap_or(i64::MAX);
+            let new_value = if negative {
+                (-magnitude).saturating_add(delta)
+            } else {
+                magnitude.saturating_add(delta)
+            };
+            if new_value < 0 {
+                ("-", new_value.unsigned_abs())
+            } else {
+                ("", new_value.unsigned_abs())
+            }
         } else {
-            magnitude.saturating_add(delta)
-        };
-        let (sign, magnitude) = if new_value < 0 {
-            ("-", new_value.unsigned_abs())
-        } else {
-            ("", new_value.unsigned_abs())
+            // overflow: vim leaves the literal alone
+            let Ok(magnitude) = u64::from_str_radix(digits, radix) else {
+                return false;
+            };
+            (
+                if negative { "-" } else { "" },
+                magnitude.wrapping_add_signed(delta),
+            )
         };
         // bin/octal/hex results keep the ORIGINAL digit width by zero-padding
         // (`0x10`-1 → `0x0f`, vim probe); decimal never pads (`0099`+2 → `101`)
-        let width = num_end - digits_start;
         let pad = |body: String, width: usize| format!("{body:0>width$}");
         let body = match radix {
             16 => {
