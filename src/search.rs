@@ -714,28 +714,99 @@ fn offset_target_at(
     let anchor = match offset.anchor {
         OffsetAnchor::Start => m.start,
         // `e` anchors on the match's LAST character, not the exclusive end
-        // byte — `:h search-offset` "e" = cursor on the final char, and the
-        // `e±N` arithmetic counts from there (9.1 probes: `/world/e+2` lands
-        // on the match's last byte +2, NOT exclusive-end +2; bare `e` and
-        // `e+0` agree, which the old exclusive-end base + bare-`e`-=-1 pairing
-        // only masked for the bare form)
-        OffsetAnchor::End => m.end.saturating_sub(1),
+        // byte — `:h search-offset` "e" = cursor on the final char (`search.c`
+        // decrements the column and backs up off a multibyte trail byte), and
+        // the `e±N` arithmetic counts characters from there. `m.end - 1` is
+        // the last BYTE, which is mid-character on `中`; back up to the char
+        // that ends the match instead.
+        OffsetAnchor::End => {
+            if m.end > m.start {
+                buf.prev_char_offset(m.end).unwrap_or(m.start)
+            } else {
+                m.start
+            }
+        }
     };
     if offset.line_shift != 0 {
         let line = buf.offset_to_line(m.start) as i64 + offset.line_shift;
         let line = line.clamp(0, last_line) as usize;
         return Some(buf.line_start(line));
     }
-    let moved = anchor as i64 + offset.char_shift;
-    if moved < 0 {
-        return Some(0);
+    // A character shift must stay ON a character: the anchor is a byte
+    // offset, so `e+1` on the 3-byte 中 used to add a byte and land INSIDE
+    // the character (then floor back onto it — the shift had no effect).
+    // Walk vim's `incl()`/`decl()` instead. The clamp is the vim subtlety:
+    // crossing a line lands on the end-of-line "NUL" position, which the
+    // model represents as the target line's START (a forward `incl` into the
+    // next line) or the previous line's END (a backward `decl` past column
+    // 1), and normal mode then rests on the last character before it.
+    let shifted = shift_chars(buf, anchor, offset.char_shift);
+    Some(crate::buffer::clamp_cursor(buf, shifted))
+}
+
+/// Move `shift` characters from `anchor`, crossing line breaks: forward skips
+/// the `\n` of a non-empty line (vim `incl`), backward steps to the previous
+/// line's end-of-line position (vim `decl`). Both saturate at the edges.
+fn shift_chars(buf: &dyn VimBuffer, anchor: usize, shift: i64) -> usize {
+    let mut o = anchor;
+    if shift > 0 {
+        for _ in 0..shift {
+            match forward_char(buf, o) {
+                Some(next) => o = next,
+                None => return buf.len(),
+            }
+        }
+    } else {
+        for _ in shift..0 {
+            match backward_char(buf, o) {
+                Some(prev) => o = prev,
+                None => return 0,
+            }
+        }
     }
-    let mut target = moved as usize;
-    if target > buf.len() {
-        target = buf.len();
+    o
+}
+
+/// One vim `incl()` step: the next character, skipping a line's terminating
+/// `\n` — the step lands on the model offset for "column 1" of the next line
+/// (the line's start), which the cursor clamp later resolves. `None` at the
+/// end of the buffer.
+fn forward_char(buf: &dyn VimBuffer, offset: usize) -> Option<usize> {
+    if buf.char_at(offset) == Some('\n') {
+        // vim's col sits on the line's NUL, then `incl` bumps it to the next
+        // line — modeled as the next line's start.
+        return buf.next_char_offset(offset);
     }
-    let target = crate::buffer::floor_to_char_boundary(buf, target);
-    Some(crate::buffer::clamp_to_line_end(buf, target))
+    let next = buf.next_char_offset(offset)?;
+    let end = buf.line_end(buf.offset_to_line(offset));
+    if next >= end {
+        // stepped ONTO the NUL at the line's end: `incl` immediately takes the
+        // second `inc` that crosses the newline, so one shift crosses the line
+        // instead of stopping on it.
+        return buf.next_char_offset(next);
+    }
+    Some(next)
+}
+
+/// One vim `decl()` step: the previous character; stepping back over the
+/// column-1 position crosses to the previous line's end-of-line position (its
+/// `\n`, or the buffer end) — an empty previous line keeps its start.
+fn backward_char(buf: &dyn VimBuffer, offset: usize) -> Option<usize> {
+    let line = buf.offset_to_line(offset);
+    let line_start = buf.line_start(line);
+    if offset == line_start && line > 0 {
+        // `decl` crosses to the previous line's NUL and then takes the second
+        // `dec` that lands on that line's last character; an EMPTY previous
+        // line keeps its start (its NUL column is column 1).
+        let prev_start = buf.line_start(line - 1);
+        let prev_end = buf.line_end(line - 1);
+        return Some(if prev_end == prev_start {
+            prev_start
+        } else {
+            crate::buffer::prev_grapheme_offset(buf, prev_end).unwrap_or(prev_start)
+        });
+    }
+    buf.prev_char_offset(offset)
 }
 
 /// Apply a search offset to the last-found match (audit F3/F5/F6).

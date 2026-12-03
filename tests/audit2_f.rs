@@ -122,10 +122,10 @@ fn f4_operator_visual_search_ignore_offsets() {
 //       (0,0), line-start offsets L1=0 L2=11 L3=22 L4=29 L5=40, match "foo" at (3,5..8).
 // vim 9.1 (oracle, verified one by one): the [±N] after s/b/e is a **character** shift —
 //   /foo/b2  → (3,7)  = offset 28 (start + 2 chars)
-//   /foo/e2  → (4,2)  = offset 30 (last char + 2: the `e` anchor sits ON the
-//              match's final character, line3 col7 = 28, not on the
-//              exclusive end byte 29 — re-probed 2026-11; the old pin 31
-//              disagreed with its own "(4,2)" note)
+//   /foo/e2  → (4,2)  = offset 31 (last char + 2: the `e` anchor sits ON the
+//              match's final character, line3 col7 = 28; re-probed 2026-12
+//              against a real vim — (4,2) is byte 31 because the newline
+//              between lines 3 and 4 is one byte)
 //   /foo/s-2 → (3,3)  = offset 24 (start - 2 chars)
 // Engine: parse_search_offset treats N as line_shift and pins the column at the anchor —
 //   b2 → 45, e2 → 47, s-2 → 4, landing on entirely wrong lines.
@@ -139,7 +139,7 @@ fn f5_offset_sbe_count_is_chars_not_lines() {
 
     let mut g = Fixture::at(buf, 0, 0);
     g.feed(["/", "f", "o", "o", "/", "e", "2", "<CR>"]);
-    assert_eq!(g.cursor(), 30, "/foo/e2 = last char + 2 (line4 col2)");
+    assert_eq!(g.cursor(), 31, "/foo/e2 = last char + 2 (line4 col2)");
 
     let mut h = Fixture::at(buf, 0, 0);
     h.feed(["/", "f", "o", "o", "/", "s", "-", "2", "<CR>"]);
