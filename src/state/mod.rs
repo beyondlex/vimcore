@@ -4275,24 +4275,11 @@ impl VimState {
             // visual command table's Operator(Delete) row, not delete one
             // char at the cursor while the selection stays alive
             "delete" if matches!(self.mode, Mode::Visual { .. }) => return None,
+            // <Del> is `x`: one dispatch (the trie-routed `x` runs the
+            // identical delete + commit, so a hand-copy here only risks
+            // drifting — this one had already grown its own end_command)
             "delete" => {
-                let count = self.count.take().unwrap_or(1);
-                let register = self.register.take();
-                let gen = self.edit_generation;
-                self.begin_edit();
-                ops::delete_chars(self, ctx, count, false, register);
-                self.end_edit(ctx);
-                self.bump_if_edited(ctx, gen);
-                // a full no-op (empty line) is vim's bell, like the
-                // trie-routed `x` (which is the same delete)
-                if self.edit_generation == gen {
-                    self.note_bell(ctx);
-                }
-                // commit like the trie-routed `x`: without it the Del is not
-                // `.`-repeatable and its recorded key lingers in the pending
-                // recording, baking into the NEXT change's replay record
-                self.end_command(ctx);
-                return Some(ProcessOutcome::Consumed);
+                return Some(self.execute_command(ctx, CmdKind::Normal(NormalCmd::DeleteCharForward)))
             }
             _ => return None,
         };
