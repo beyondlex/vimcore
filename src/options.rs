@@ -322,10 +322,16 @@ impl Options {
             return Err(format!("E521: Number required after =: {display}"));
         };
         let cur = self.value_of(canon) as i64;
+        // vim computes `old + operand` with plain signed arithmetic (the
+        // operand already saturated to i64::MAX/MIN while parsing), so an
+        // overflowing addition WRAPS to a negative result and set_num_option
+        // then reports E487 — `:set sw+=9223372036854775808` errors where a
+        // saturating add would have silently kept the value. Wrapping keeps
+        // the sign correct so `set_value_displayed` rejects it.
         let new = match op {
-            '+' => cur.saturating_add(delta),
-            '-' => cur.saturating_sub(delta),
-            '^' => cur.saturating_mul(delta),
+            '+' => cur.wrapping_add(delta),
+            '-' => cur.wrapping_sub(delta),
+            '^' => cur.wrapping_mul(delta),
             _ => unreachable!("split_set_operator only yields +-^"),
         };
         self.set_value_displayed(name, &new.to_string(), display)

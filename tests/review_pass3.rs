@@ -496,6 +496,41 @@ fn set_operator_error_shapes_quote_the_whole_argument() {
 }
 
 #[test]
+fn set_operator_overflow_wraps_then_rejects() {
+    // Oracle: the operand saturates to i64::MAX while parsed, then vim adds
+    // with plain signed arithmetic. `sw=8` + i64::MAX wraps negative → E487;
+    // i64::MAX-8 is the largest operand that still lands on a positive value.
+    let mut f = Fixture::new("x\n");
+    f.feed([
+        ":", "s", "e", "t", " ", "s", "w", "+", "=", "9", "2", "2", "3", "3", "7", "2", "0", "3",
+        "6", "8", "5", "4", "7", "7", "5", "8", "0", "8", "<CR>",
+    ]);
+    assert_eq!(f.vim.options.shiftwidth, 4, "overflowed sw+= leaves the default untouched");
+    assert!(
+        f.host
+            .statuses
+            .iter()
+            .any(|m| m.contains("E487") && m.contains("sw+=9223372036854775808")),
+        "the E487 quotes the whole argument; statuses = {:?}",
+        f.host.statuses
+    );
+
+    // the largest operand that does NOT wrap is still accepted (the engine
+    // then applies its documented 1e6 ceiling, unlike vim's 2^31-1, but the
+    // command must not error)
+    let mut g = Fixture::new("x\n");
+    g.feed([
+        ":", "s", "e", "t", " ", "s", "w", "+", "=", "9", "2", "2", "3", "3", "7", "2", "0", "3",
+        "6", "8", "5", "4", "7", "7", "5", "7", "9", "9", "<CR>",
+    ]);
+    assert!(
+        !g.host.statuses.iter().any(|m| m.contains("E487")),
+        "a non-wrapping operand is accepted; statuses = {:?}",
+        g.host.statuses
+    );
+}
+
+#[test]
 fn rc_set_operator_and_inv_prefix_apply() {
     // the rc parser used to split `ts+=4` into Value("ts+", "4") (silently
     // ignored) and read `invic` as the unknown option "invic".
