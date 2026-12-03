@@ -267,8 +267,9 @@ fn empty_span_delete_keeps_previous_register() {
     assert_eq!(reg.text, "keepme\n", "empty ci( kept the previous yank");
 }
 
-/// `p` with an unset register rings the bell (vim E353) and — for the VISUAL
-/// variant — leaves the selection intact instead of deleting it.
+/// `p` with an unset register rings the bell (vim E353). The VISUAL variant
+/// still deletes the selection before discovering the empty register — vim
+/// 9.1 probe (PTY too): `vlp` on `abc` → E353, buffer `c`.
 #[test]
 fn put_with_empty_register_bells_and_keeps_selection() {
     let mut f = Fixture::new("abc\n");
@@ -279,7 +280,11 @@ fn put_with_empty_register_bells_and_keeps_selection() {
     let mut f = Fixture::new("abc\n");
     f.feed(["v", "l", "p"]);
     assert!(f.host.bells > 0, "visual p bells");
-    assert_eq!(f.text(), "abc\n", "visual p keeps the selection");
+    assert_eq!(
+        f.text(),
+        "c\n",
+        "visual p deletes the selection then rings E353 (vim 9.1)"
+    );
 }
 
 // ---- Ex commands ----------------------------------------------------------------
