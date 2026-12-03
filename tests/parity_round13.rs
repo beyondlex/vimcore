@@ -44,7 +44,10 @@ fn probe_uppercase_mark_set_and_jump() {
 fn probe_macro_register_charset() {
     let mut f = Fixture::new("abc\n");
     f.feed(["q", "/"]);
-    assert!(f.vim.macro_recording().is_none(), "q/ must not start a recording");
+    assert!(
+        f.vim.macro_recording().is_none(),
+        "q/ must not start a recording"
+    );
     f.feed(["q", "a", "x", "q"]);
     assert_eq!(f.vim.macro_len('a'), 1, "qa…q records into a");
 }
@@ -109,7 +112,11 @@ fn probe_register_semantics() {
     r.store_yank(Some('a'), "one\n".into(), RegisterKind::Linewise);
     r.store_delete(Some('A'), "two\n".into(), RegisterKind::Linewise, false);
     let reg = r.get('a').unwrap();
-    assert_eq!(reg.text, "one\ntwo\n", "uppercase append merges, got {:?}", reg);
+    assert_eq!(
+        reg.text, "one\ntwo\n",
+        "uppercase append merges, got {:?}",
+        reg
+    );
     assert_eq!(reg.kind, RegisterKind::Linewise);
 
     let mut r2 = Registers::default();
@@ -128,17 +135,31 @@ fn probe_register_semantics() {
 #[test]
 fn probe_count_d_shapes() {
     let f = edit("aaaa\nbbbb\ncccc\ndddd\n", 0, 0, &["3", "D"]);
-    assert_eq!(f.text(), "dddd\n", "3D from col 0 deletes covered lines whole, got {:?}", f.text());
+    assert_eq!(
+        f.text(),
+        "dddd\n",
+        "3D from col 0 deletes covered lines whole, got {:?}",
+        f.text()
+    );
 
     let f2 = edit("aaaa\nbbbb\n", 0, 0, &["9", "9", "D"]);
-    assert_eq!(f2.text(), "", "99D from (0,0) deletes the whole buffer, got {:?}", f2.text());
+    assert_eq!(
+        f2.text(),
+        "",
+        "99D from (0,0) deletes the whole buffer, got {:?}",
+        f2.text()
+    );
 
     let f3 = edit("aaaa\nbbbb\n", 0, 1, &["9", "9", "D"]);
     // round-19 correction: the old pin "a" claimed the final newline goes
     // too — that was reasoning, not a probe. Byte-level vim 9.1 PTY probe
     // (`ggl2D` on "aaaa\nbbbb\n" then :wq → file "a\n"): the file's final
     // newline SURVIVES a from-mid-line count-D.
-    assert_eq!(f3.text(), "a\n", "99D from col 1 keeps the text before the cursor AND the file eol");
+    assert_eq!(
+        f3.text(),
+        "a\n",
+        "99D from col 1 keeps the text before the cursor AND the file eol"
+    );
 }
 
 /// PROBE: a self-expanding mapping pair must trip the depth guard, not hang
@@ -150,7 +171,11 @@ fn probe_mapping_ping_pong_terminates() {
     f.vim.keymaps_mut().map_str(ModeClass::Normal, "y", "x");
     let r = f.feed_raw(vimcore::key::Key::char('x'));
     assert_eq!(r, KeyResult::Consumed);
-    assert_eq!(f.text(), "hello\n", "ping-pong mapping aborts without editing");
+    assert_eq!(
+        f.text(),
+        "hello\n",
+        "ping-pong mapping aborts without editing"
+    );
 }
 
 /// PROBE: `0` typed while a count is pending is a count digit (`10j`).
@@ -159,7 +184,11 @@ fn probe_mapping_ping_pong_terminates() {
 #[test]
 fn probe_zero_after_escape_is_motion() {
     let f = edit("abc\ndef\n", 0, 2, &["10", "escape", "0"]);
-    assert_eq!(f.vim.cursor_offset(), 0, "0 after cancel is the line-start motion");
+    assert_eq!(
+        f.vim.cursor_offset(),
+        0,
+        "0 after cancel is the line-start motion"
+    );
 }
 
 /// PROBE: `.` after a no-op command (`x` on an empty line) must not replay
@@ -196,7 +225,11 @@ fn probe_huge_count_dd() {
 fn tilde_preserves_grapheme_tail() {
     // decomposed é (e + U+0301) followed by x: ~ toggles the case of the e only
     let f = edit("e\u{0301}x\n", 0, 0, &["~"]);
-    assert_eq!(f.text(), "E\u{0301}x\n", "the combining-mark tail must survive");
+    assert_eq!(
+        f.text(),
+        "E\u{0301}x\n",
+        "the combining-mark tail must survive"
+    );
 
     // ZWJ emoji family: ~ acts on the base character, the family keeps its 9 units untouched and the
     // cursor moves right
@@ -204,7 +237,11 @@ fn tilde_preserves_grapheme_tail() {
     // character has no case), not one member may go missing (vim 9.1 probe: family fully unchanged)
     let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466}";
     let f2 = edit(&format!("{family} b\n"), 0, 0, &["~"]);
-    assert_eq!(f2.text(), format!("{family} b\n"), "not a single family member may be missing");
+    assert_eq!(
+        f2.text(),
+        format!("{family} b\n"),
+        "not a single family member may be missing"
+    );
 }
 
 /// The trailing empty line of a linewise register survives p/P (vim 9.1: a register holding
@@ -216,12 +253,18 @@ fn linewise_put_keeps_trailing_empty_lines() {
     let mut f = Fixture::new("a\n\nz\n");
     f.feed(["g", "g", "V", "j", "y"]); // register = "a\n\n"
     f.feed(["G", "P"]);
-    assert_eq!(f.text(), "a\n\na\n\nz\n", "P keeps the register's empty line");
+    assert_eq!(
+        f.text(),
+        "a\n\na\n\nz\n",
+        "P keeps the register's empty line"
+    );
 
     // p past the end of the buffer (last line without a newline): ["a",""]
     let mut f2 = Fixture::new("z");
     f2.vim
-        .registers.lock().unwrap()
+        .registers
+        .lock()
+        .unwrap()
         .store_yank(None, "a\n\n".into(), RegisterKind::Linewise);
     f2.feed(["p"]);
     // the byte text of ["z","a",""] gets a final newline appended per 'fixendofline': "z\na\n\n"
@@ -242,7 +285,11 @@ fn block_session_replication_divergence_safe() {
     f.feed(["<C-v>", "j", "I"]);
     f.type_text("X");
     f.feed(["<Left>", "<Del>", "escape"]);
-    assert_eq!(f.text(), "ab中\ncd中\n", "a diverged session reproduces nothing (vim 9.1 evidence)");
+    assert_eq!(
+        f.text(),
+        "ab中\ncd中\n",
+        "a diverged session reproduces nothing (vim 9.1 evidence)"
+    );
 }
 
 /// With the per-edit hlsearch rescan turned off, the host's refresh_highlights must really refresh the
@@ -260,8 +307,16 @@ fn refresh_highlights_works_with_live_update_off() {
     };
     f.vim.refresh_highlights(&mut ctx);
     // cache and highlights both refresh against the current text (1 fox left: the first lost an o to x)
-    assert_eq!(f.vim.search.last_matches.len(), 1, "the explicit refresh updates the match cache");
-    assert_eq!(f.host.highlights.len(), 1, "the explicit refresh publishes the new highlights");
+    assert_eq!(
+        f.vim.search.last_matches.len(),
+        1,
+        "the explicit refresh updates the match cache"
+    );
+    assert_eq!(
+        f.host.highlights.len(),
+        1,
+        "the explicit refresh publishes the new highlights"
+    );
 }
 
 // ---- visual linewise semantics (vim probes: v_D/v_X delete whole lines, v_Y yanks
@@ -300,10 +355,18 @@ fn ap_paragraph_span_directional() {
     // blank line: the blank block plus the whole next paragraph
     // (not that paragraph's own trailing blanks)
     let f2 = edit("aaa\n\n\nbbb\nccc\n", 1, 0, &["d", "a", "p"]);
-    assert_eq!(f2.text(), "aaa\n", "from a blank line the session swallows the whole next paragraph");
+    assert_eq!(
+        f2.text(),
+        "aaa\n",
+        "from a blank line the session swallows the whole next paragraph"
+    );
 
     let f3 = edit("aaa\n\nbbb\n\nx\n", 1, 0, &["d", "a", "p"]);
-    assert_eq!(f3.text(), "aaa\n\nx\n", "the next paragraph's own trailing blank lines survive");
+    assert_eq!(
+        f3.text(),
+        "aaa\n\nx\n",
+        "the next paragraph's own trailing blank lines survive"
+    );
 }
 
 // ---- blockwise A pads the gap (vim probe: "123456"/"12" -> "123 X456"/"12  X")
@@ -318,7 +381,11 @@ fn block_append_pads_to_append_column() {
     f.feed(["<C-v>", "j", "j", "l", "A"]);
     f.type_text("_X");
     f.feed(["escape"]);
-    assert_eq!(f.text(), "12_X3456\n1 _X\n12_X3456\n", "the short line is padded up to the append column");
+    assert_eq!(
+        f.text(),
+        "12_X3456\n1 _X\n12_X3456\n",
+        "the short line is padded up to the append column"
+    );
 }
 
 // ---- Ex command surface ---------------------------------------------------
@@ -332,7 +399,12 @@ fn ex_bang_forms_and_abbreviations() {
     let f2 = edit("a\nb\nc\n", 0, 0, &[":", "2", "d", "e", "<CR>"]);
     assert_eq!(f2.text(), "a\nc\n", ":2de is the abbreviated delete");
 
-    let f3 = edit("ab\n", 0, 0, &[":", "s", "u", "/", "a", "/", "b", "/", "<CR>"]);
+    let f3 = edit(
+        "ab\n",
+        0,
+        0,
+        &[":", "s", "u", "/", "a", "/", "b", "/", "<CR>"],
+    );
     assert_eq!(f3.text(), "bb\n", ":su is an abbreviation of :substitute");
 }
 
@@ -343,8 +415,17 @@ fn ex_garbage_count_reports_e488_and_deletes_nothing() {
     // count) and still deleted the whole typed range -- the adjacent fix had
     // the right direction but the wrong endpoint; round 14's parse_reg_count
     // now reports an error.
-    let f = edit("a\nb\nc\n", 0, 0, &[":", "1", ",", "2", "d", " ", "3", "x", "<CR>"]);
-    assert_eq!(f.text(), "a\nb\nc\n", "garbage trailing argument = E488, buffer untouched");
+    let f = edit(
+        "a\nb\nc\n",
+        0,
+        0,
+        &[":", "1", ",", "2", "d", " ", "3", "x", "<CR>"],
+    );
+    assert_eq!(
+        f.text(),
+        "a\nb\nc\n",
+        "garbage trailing argument = E488, buffer untouched"
+    );
     let last = f.host.statuses.last().map(String::as_str).unwrap_or("");
     assert!(last.starts_with("E488"), "got {last:?}");
 }
@@ -356,15 +437,31 @@ fn ex_address_whitespace_and_midrange_percent() {
     // out-of-range address `:5 +2` now reports E16 per probe P15 (the "clamp
     // to $" in the round-12 comment was what that implementation expected,
     // not vim behaviour).
-    let f = edit("a\nb\nc\nd\n", 0, 0, &[":", "2", " ", "+", "1", "d", "<CR>"]);
-    assert_eq!(f.text(), "a\nb\nd\n", "whitespace inside the address is skipped");
+    let f = edit(
+        "a\nb\nc\nd\n",
+        0,
+        0,
+        &[":", "2", " ", "+", "1", "d", "<CR>"],
+    );
+    assert_eq!(
+        f.text(),
+        "a\nb\nd\n",
+        "whitespace inside the address is skipped"
+    );
 
     let f3 = edit("a\nb\nc\n", 0, 0, &[":", "5", " ", "+", "2", "d", "<CR>"]);
     let last = f3.host.statuses.last().map(String::as_str).unwrap_or("");
-    assert!(last.starts_with("E16"), "out-of-range address = E16, got {last:?}");
+    assert!(
+        last.starts_with("E16"),
+        "out-of-range address = E16, got {last:?}"
+    );
 
     let f2 = edit("a\nb\nc\n", 0, 0, &[":", "1", ",", "%", "d", "<CR>"]);
-    assert_eq!(f2.text(), "", "mid-range % = 1,$ (it used to be the cursor line)");
+    assert_eq!(
+        f2.text(),
+        "",
+        "mid-range % = 1,$ (it used to be the cursor line)"
+    );
 }
 
 #[test]
@@ -372,13 +469,17 @@ fn ex_comment_lines() {
     // a leading " makes the whole line a comment, skipped silently
     // (it used to be E492)
     let mut f = Fixture::new("a\n");
-    f.feed([":", " ", "\"", " ", "s", "c", "r", "a", "t", "c", "h", "<CR>"]);
+    f.feed([
+        ":", " ", "\"", " ", "s", "c", "r", "a", "t", "c", "h", "<CR>",
+    ]);
     assert_eq!(f.text(), "a\n");
     assert!(f.host.bells == 0, "a comment line does not ring the bell");
 
     // a trailing comment on :set
     let mut f2 = Fixture::new("a\n");
-    f2.feed([":", "s", "e", "t", " ", "t", "s", "=", "8", " ", "\"", " ", "x", "<CR>"]);
+    f2.feed([
+        ":", "s", "e", "t", " ", "t", "s", "=", "8", " ", "\"", " ", "x", "<CR>",
+    ]);
     assert!(f2.host.bells == 0, ":set ts=8 \" x takes effect silently");
 }
 
@@ -412,7 +513,11 @@ fn cmdline_history_dedups_nonconsecutive() {
         f.feed_raw(Key::enter());
     }
     let history = f.vim.cmdline.history.get(&'/').unwrap();
-    assert_eq!(history, &vec!["bar".to_owned(), "foo".to_owned()], "the older duplicate is moved away");
+    assert_eq!(
+        history,
+        &vec!["bar".to_owned(), "foo".to_owned()],
+        "the older duplicate is moved away"
+    );
 }
 
 // ---- macro and mapping surface --------------------------------------------
@@ -443,12 +548,18 @@ fn macro_register_rules() {
 fn declined_printables_queue_in_order() {
     use vimcore::keymap::ModeClass;
     let mut f = Fixture::new("abc\n");
-    f.vim.keymaps_mut().map_str(ModeClass::Insert, "jk", "<Esc>");
+    f.vim
+        .keymaps_mut()
+        .map_str(ModeClass::Insert, "jk", "<Esc>");
     f.feed(["i"]);
     f.feed(["j"]); // mapping prefix: the engine answers Consumed, owing the host a j
     f.feed(["x"]); // x breaks the prefix: both j and x should queue for the host to place
     let pending = f.vim.take_pending_unknown_chars();
-    assert_eq!(pending, vec!['j', 'x'], "both declined characters are owed, in order");
+    assert_eq!(
+        pending,
+        vec!['j', 'x'],
+        "both declined characters are owed, in order"
+    );
 }
 
 // ---- configuration surface ------------------------------------------------
@@ -464,6 +575,13 @@ fn config_g_mapleader_and_tab_separator() {
     assert_eq!(cfg.mappings[0].lhs.len(), 2, "two keys: leader + w");
 
     let cfg2 = config::parse("nnoremap\t<Leader>x ix<CR>");
-    assert!(!cfg2.ignored.iter().any(|l| l.contains("nnoremap\t")), "a TAB separator does not land in ignored");
-    assert_eq!(cfg2.mappings.len(), 1, "a TAB-separated mapping parses correctly");
+    assert!(
+        !cfg2.ignored.iter().any(|l| l.contains("nnoremap\t")),
+        "a TAB separator does not land in ignored"
+    );
+    assert_eq!(
+        cfg2.mappings.len(),
+        1,
+        "a TAB-separated mapping parses correctly"
+    );
 }

@@ -14,10 +14,9 @@
 
 mod common;
 
-use common::{Fixture, xorshift};
+use common::{xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::state::Ctx;
-
 
 const SEEDS: u64 = 12;
 const ROUNDS: usize = 40;
@@ -27,15 +26,73 @@ const STEPS: usize = 80;
 /// register-prefixed writes, the unnamed slot, dot-repeat, small insertions (the Text
 /// step path), linewise and charwise deletes.
 const MACRO_KEYS: &[&str] = &[
-    "qa", "q", "qb", "qq", "q\"", "@a", "@b", "@@", "@:", "2@a", "3@b",
-    "\"ayy", "\"byy", "\"add", "\"bdd", "\"a\"_d", "\"ap", "\"bp", "\"aP",
-    "yy", "dd", "yy", "p", "P", "\"+y", "\"+p",
-    ".", "2.", "3.",
-    "x", "X", "J", "u", "<C-r>",
-    "i", "abc", "<Esc>", "A", "x", "<Esc>", "o", "y", "<Esc>",
-    "v", "j", "d", "v", "l", "y", "<Esc>",
-    ":s/a/b/<CR>", ":1d<CR>", ":d<CR>", ":y<CR>", ":pu<CR>", ":g?x?d<CR>",
-    "w", "b", "0", "$", "j", "k", "gg", "G", "f", "a", "n",
+    "qa",
+    "q",
+    "qb",
+    "qq",
+    "q\"",
+    "@a",
+    "@b",
+    "@@",
+    "@:",
+    "2@a",
+    "3@b",
+    "\"ayy",
+    "\"byy",
+    "\"add",
+    "\"bdd",
+    "\"a\"_d",
+    "\"ap",
+    "\"bp",
+    "\"aP",
+    "yy",
+    "dd",
+    "yy",
+    "p",
+    "P",
+    "\"+y",
+    "\"+p",
+    ".",
+    "2.",
+    "3.",
+    "x",
+    "X",
+    "J",
+    "u",
+    "<C-r>",
+    "i",
+    "abc",
+    "<Esc>",
+    "A",
+    "x",
+    "<Esc>",
+    "o",
+    "y",
+    "<Esc>",
+    "v",
+    "j",
+    "d",
+    "v",
+    "l",
+    "y",
+    "<Esc>",
+    ":s/a/b/<CR>",
+    ":1d<CR>",
+    ":d<CR>",
+    ":y<CR>",
+    ":pu<CR>",
+    ":g?x?d<CR>",
+    "w",
+    "b",
+    "0",
+    "$",
+    "j",
+    "k",
+    "gg",
+    "G",
+    "f",
+    "a",
+    "n",
 ];
 
 const BUFFERS: &[&str] = &[
@@ -75,16 +132,26 @@ fn invariants_hold(f: &Fixture) -> Result<(), String> {
     }
     let cur = f.vim.cursor.offset;
     if cur > len || !text.is_char_boundary(cur) {
-        return Err(format!("cursor {cur} unaddressable (len={len}) in {text:?}"));
+        return Err(format!(
+            "cursor {cur} unaddressable (len={len}) in {text:?}"
+        ));
     }
     for (name, off) in f.vim.marks.items() {
         let o = off.min(len);
-        let o = (0..=o).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+        let o = (0..=o)
+            .rev()
+            .find(|i| text.is_char_boundary(*i))
+            .unwrap_or(0);
         if buf.offset_to_line(o) >= buf.line_count() {
             return Err(format!("mark {name} at {o} past last line (len={len})"));
         }
     }
-    for hl in f.host.highlights.iter().chain(f.host.current_highlight.iter()) {
+    for hl in f
+        .host
+        .highlights
+        .iter()
+        .chain(f.host.current_highlight.iter())
+    {
         if hl.end > len || !text.is_char_boundary(hl.start) || !text.is_char_boundary(hl.end) {
             return Err(format!(
                 "highlight {hl:?} unaddressable (len={len}) in {text:?}"
@@ -110,7 +177,10 @@ fn fuzz_round33_nested_macros_and_registers_hold_invariants() {
                 }
                 let k = MACRO_KEYS[(xorshift(&mut rng) as usize) % MACRO_KEYS.len()];
                 trace.push(k.to_owned());
-                if k.chars().count() == 1 && k.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && rand_pick(&mut rng, 4) {
+                if k.chars().count() == 1
+                    && k.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+                    && rand_pick(&mut rng, 4)
+                {
                     // A single lowercase ASCII letter has a 1/4 chance of entering an insert
                     // session as "typed text" (the host IME path); otherwise fed as a command key
                     f.feed(["i"]);

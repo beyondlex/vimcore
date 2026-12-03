@@ -21,9 +21,8 @@
 
 mod common;
 
-use common::{Fixture, xorshift};
+use common::{xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
-
 
 // 16 seeds × 60 rounds × 120 steps ≈ 115k steps (same budget as round13-17)
 const SEEDS: u64 = 16;
@@ -264,7 +263,7 @@ fn fuzz_round19_d_c_line_model_holds_invariants() {
         for round in 0..ROUNDS {
             let mut f = Fixture::new("seed");
             buffer_reset(&mut f, seed); // fresh fixture: engine starts idle
-            // half the seeds pre-set a mark + a changelist entry (E20/`'a` surface routinely reachable)
+                                        // half the seeds pre-set a mark + a changelist entry (E20/`'a` surface routinely reachable)
             if seed % 2 == 0 {
                 f.feed(["m", "a"]);
                 f.feed(["x"]);
@@ -276,8 +275,7 @@ fn fuzz_round19_d_c_line_model_holds_invariants() {
                     match event {
                         "click" => {
                             rng = xorshift(&mut rng);
-                            let off = (rng as usize)
-                                % (f.buf.len() + 1);
+                            let off = (rng as usize) % (f.buf.len() + 1);
                             f.vim.set_cursor_offset(&f.buf, off);
                         }
                         "drag" => {
@@ -293,8 +291,7 @@ fn fuzz_round19_d_c_line_model_holds_invariants() {
                         }
                         "ime_replace" => {
                             rng = xorshift(&mut rng);
-                            let start = f.vim.cursor.offset
-                                .min(f.buf.len().saturating_sub(1));
+                            let start = f.vim.cursor.offset.min(f.buf.len().saturating_sub(1));
                             f.ime_replace(start..f.buf.len(), "替换");
                         }
                         _ => {}
@@ -327,13 +324,8 @@ fn fuzz_d_c_shapes_never_break_line_invariant() {
     for buf_text in ["a\n", "a\nb\n", "a\nb\nc\n", "aaaa\nbbbb\ncccc\ndddd\n", ""] {
         for line in 0..4 {
             for col in 0..3 {
-                let count_keys: &[&[&str]] = &[
-                    &["D"],
-                    &["2", "D"],
-                    &["9", "9", "D"],
-                    &["C"],
-                    &["2", "C"],
-                ];
+                let count_keys: &[&[&str]] =
+                    &[&["D"], &["2", "D"], &["9", "9", "D"], &["C"], &["2", "C"]];
                 for count_key in count_keys {
                     let mut f = Fixture::new(buf_text);
                     let ls = f.buf.line_start(line.min(f.buf.line_count() - 1));
@@ -382,7 +374,11 @@ fn fuzz_dot_replay_of_d_c_shapes() {
             if rng % 8 == 0 {
                 buffer_reset_when_idle(&mut f, rng >> 4);
             }
-            assert!(f.buf.line_count() >= 1, "seed={seed}: buffer empty\n{:?}", f.text());
+            assert!(
+                f.buf.line_count() >= 1,
+                "seed={seed}: buffer empty\n{:?}",
+                f.text()
+            );
         }
     }
 }

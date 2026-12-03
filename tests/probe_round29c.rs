@@ -8,9 +8,7 @@ use vimcore::keymap::ModeClass;
 
 fn f_with_map(initial: &str, lhs: &str, rhs: &str) -> Fixture {
     let mut f = Fixture::at(initial, 0, 0);
-    f.vim
-        .keymaps_mut()
-        .map_str(ModeClass::Normal, lhs, rhs);
+    f.vim.keymaps_mut().map_str(ModeClass::Normal, lhs, rhs);
     f
 }
 
@@ -23,19 +21,33 @@ fn probe_macro_records_raw_keys_mapping_replays() {
     let mut f = f_with_map("row1\nrow2\nrow3\n", "x", "dd");
     f.feed(["q", "a", "x", "q"]);
     assert_eq!(f.vim.macro_len('a'), 1, "the macro records the raw key x");
-    assert_eq!(f.text(), "row2\nrow3\n", "the mapping already executed during recording");
+    assert_eq!(
+        f.text(),
+        "row2\nrow3\n",
+        "the mapping already executed during recording"
+    );
     f.feed(["@", "a"]);
-    assert_eq!(f.text(), "row3\n", "on replay x expands through the mapping to dd, deleting one more line");
+    assert_eq!(
+        f.text(),
+        "row3\n",
+        "on replay x expands through the mapping to dd, deleting one more line"
+    );
 }
 
 /// Probe O: a noremap expansion is not re-mapped recursively.
 #[test]
 fn probe_noremap_no_recursion() {
     let mut f = Fixture::at("abc\n", 0, 0);
-    f.vim.keymaps_mut().map_str_noremap(ModeClass::Normal, "a", "x", true);
+    f.vim
+        .keymaps_mut()
+        .map_str_noremap(ModeClass::Normal, "a", "x", true);
     f.vim.keymaps_mut().map_str(ModeClass::Normal, "b", "a");
     f.feed(["b"]); // b → a (noremap) → x, no further expansion
-    assert_eq!(f.text(), "bc\n", "the noremap expansion runs as the literal x");
+    assert_eq!(
+        f.text(),
+        "bc\n",
+        "the noremap expansion runs as the literal x"
+    );
 }
 
 /// Probe P: when a mapping LHS collides with a builtin prefix, the builtin combination
@@ -52,11 +64,17 @@ fn probe_builtin_beats_mapping_prefix() {
 #[test]
 fn probe_insert_mapping_jk_escape() {
     let mut f = Fixture::at("abc\n", 0, 0);
-    f.vim.keymaps_mut().map_str_noremap(ModeClass::Insert, "jk", "<Esc>", true);
+    f.vim
+        .keymaps_mut()
+        .map_str_noremap(ModeClass::Insert, "jk", "<Esc>", true);
     f.feed(["i"]);
     f.type_text("X");
     f.feed(["j"]);
-    assert_eq!(f.vim.mode_indicator(), "INSERT", "j is a mapping prefix, still pending");
+    assert_eq!(
+        f.vim.mode_indicator(),
+        "INSERT",
+        "j is a mapping prefix, still pending"
+    );
     f.feed(["k"]);
     assert_eq!(f.vim.mode_indicator(), "", "jk fires Esc and leaves insert");
     assert_eq!(f.text(), "Xabc\n");
@@ -72,8 +90,16 @@ fn probe_block_insert_single_undo_group() {
     f.feed(["<Esc>"]);
     assert_eq!(f.text(), "Xab\nXcd\n");
     f.feed(["u"]);
-    assert_eq!(f.text(), "ab\ncd\n", "one u undoes the copy across all lines");
-    assert_eq!(f.host.group_count, groups_before + 1, "exactly one undo group");
+    assert_eq!(
+        f.text(),
+        "ab\ncd\n",
+        "one u undoes the copy across all lines"
+    );
+    assert_eq!(
+        f.host.group_count,
+        groups_before + 1,
+        "exactly one undo group"
+    );
 }
 
 /// Probe S: `.` replay after `"ap` keeps the register prefix.
@@ -96,7 +122,11 @@ fn probe_substitute_empty_replacement_deletes() {
         f.feed([":", "s", "/", "b", "a", "r", "/", "/", "<CR>"]);
         f
     };
-    assert_eq!(f.text(), " foo bar\n", "without the g flag only the first match per line is substituted");
+    assert_eq!(
+        f.text(),
+        " foo bar\n",
+        "without the g flag only the first match per line is substituted"
+    );
 }
 
 /// Probe U: `:set foo ts=8` — the unknown item raises E518 and stops; the later ts=8
@@ -104,7 +134,9 @@ fn probe_substitute_empty_replacement_deletes() {
 #[test]
 fn probe_set_unknown_stops_before_later_items() {
     let mut f = Fixture::at("x\n", 0, 0);
-    f.feed([":", "s", "e", "t", " ", "f", "o", "o", " ", "t", "s", "=", "8", "<CR>"]);
+    f.feed([
+        ":", "s", "e", "t", " ", "f", "o", "o", " ", "t", "s", "=", "8", "<CR>",
+    ]);
     assert!(
         f.host.statuses.iter().any(|s| s.contains("E518")),
         "should report E518"
@@ -133,7 +165,7 @@ fn probe_at_colon_replays_ex() {
 #[test]
 fn probe_visual_noh_closes_selection() {
     let mut f = Fixture::at("foo bar\n", 0, 0);
-    f.feed(["/"]); 
+    f.feed(["/"]);
     f.feed(["b", "a", "r", "<CR>"]);
     f.feed(["v"]); // enter visual
     f.feed([":"]);
@@ -151,10 +183,18 @@ fn probe_set_visual_range_drag_up() {
     let mut f = Fixture::at("abcd\nefgh\nij\n", 2, 1);
     f.vim.set_visual_range(&f.buf, 7, 0); // anchor behind, cursor in front
     let (a, c, _) = f.vim.visual_selection().unwrap();
-    assert_eq!((a, c), (7, 0), "visual_selection returns the raw anchor/cursor");
+    assert_eq!(
+        (a, c),
+        (7, 0),
+        "visual_selection returns the raw anchor/cursor"
+    );
     f.feed(["d"]);
     // the selection is (0,0)..(1,7) (inclusive of h): deletes "abcd\nefg", leaving "h\nij\n".
-    assert_eq!(f.text(), "h\nij\n", "the whole upward-dragged selection is deleted (not the rest of the anchor line)");
+    assert_eq!(
+        f.text(),
+        "h\nij\n",
+        "the whole upward-dragged selection is deleted (not the rest of the anchor line)"
+    );
 }
 
 /// Probe Y: host API misuse — a drag during an insert session is ignored.
@@ -163,7 +203,11 @@ fn probe_set_visual_range_ignored_in_insert() {
     let mut f = Fixture::at("ab\ncd\n", 0, 0);
     f.feed(["i"]);
     f.vim.set_visual_range(&f.buf, 0, 4);
-    assert_eq!(f.vim.mode_indicator(), "INSERT", "a drag in insert must not change the mode");
+    assert_eq!(
+        f.vim.mode_indicator(),
+        "INSERT",
+        "a drag in insert must not change the mode"
+    );
     f.feed(["<Esc>"]);
     assert_eq!(f.text(), "ab\ncd\n");
 }
@@ -178,10 +222,21 @@ fn probe_replace_range_outside_session_closes_group() {
     assert_eq!(f.text(), "goodbye world\n");
     f.feed(["x"]);
     f.feed(["u"]);
-    assert_eq!(f.text(), "goodbye world\n", "u undoes the x, not the ime replacement");
+    assert_eq!(
+        f.text(),
+        "goodbye world\n",
+        "u undoes the x, not the ime replacement"
+    );
     f.feed(["u"]);
-    assert_eq!(f.text(), "hello world\n", "the second u undoes the ime replacement");
-    assert!(f.host.group_count >= before + 2, "two independent undo groups");
+    assert_eq!(
+        f.text(),
+        "hello world\n",
+        "the second u undoes the ime replacement"
+    );
+    assert!(
+        f.host.group_count >= before + 2,
+        "two independent undo groups"
+    );
 }
 
 /// Probe AA: `2fa` with only one a fails as a whole (no partial motion).
@@ -197,7 +252,11 @@ fn probe_count_find_beyond_line_fails_whole() {
 #[test]
 fn probe_dit_innermost_tag() {
     let f = edit("<div><p>x</p></div>", 0, 9, &["d", "i", "t"]);
-    assert_eq!(f.text(), "<div><p></p></div>", "dit only deletes the innermost content");
+    assert_eq!(
+        f.text(),
+        "<div><p></p></div>",
+        "dit only deletes the innermost content"
+    );
 }
 
 /// Probe AC: a failed `f<CR>` does not overwrite last_find (; still searches for a).
@@ -214,8 +273,17 @@ fn probe_failed_f_cr_keeps_last_find() {
 /// Probe AD: a huge repeat `999999999J` stops promptly at end of buffer (no hang).
 #[test]
 fn probe_huge_join_count_terminates() {
-    let f = edit("a\nb\n", 0, 0, &["9", "9", "9", "9", "9", "9", "9", "9", "9", "J"]);
-    assert_eq!(f.text(), "a b\n", "J joins up to the last line and inserts a space at the seam");
+    let f = edit(
+        "a\nb\n",
+        0,
+        0,
+        &["9", "9", "9", "9", "9", "9", "9", "9", "9", "J"],
+    );
+    assert_eq!(
+        f.text(),
+        "a b\n",
+        "J joins up to the last line and inserts a space at the seam"
+    );
     assert_eq!(f.host.bells, 1, "one bell when there are not enough lines");
 }
 
@@ -245,4 +313,3 @@ fn probe_dot_then_undo() {
     f.feed(["u"]);
     assert_eq!(f.text(), "word\n");
 }
-

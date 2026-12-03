@@ -175,7 +175,12 @@ fn change_cw_ciw_cc() {
     f.type_text("new");
     f.feed(["<Esc>"]);
     assert_eq!(f.text(), "new\nnext");
-    let mut f = edit("    indented\nnext", 0, 6, &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "c", "c"]);
+    let mut f = edit(
+        "    indented\nnext",
+        0,
+        6,
+        &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "c", "c"],
+    );
     f.type_text("new");
     f.feed(["<Esc>"]);
     assert_eq!(f.text(), "    new\nnext");
@@ -368,7 +373,12 @@ fn insert_commands() {
     assert_eq!(f.cursor(), 6);
     let f = edit("  foo", 0, 2, &["O"]);
     assert_eq!(f.text(), "\n  foo");
-    let f = edit("  foo\nbar", 0, 2, &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "o"]);
+    let f = edit(
+        "  foo\nbar",
+        0,
+        2,
+        &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "o"],
+    );
     assert_eq!(f.text(), "  foo\n  \nbar");
     assert_eq!(f.cursor(), 8);
 
@@ -853,7 +863,7 @@ fn visual_marks_shift_and_gv_tracks_the_text() {
     // `'>` resolves to the **last selected character** (vim 9.1, audit E3 — the old exclusive
     // endpoint 6 would make `` `> `` land one cell past the selection)
     assert_eq!(f.vim.marks.resolve('>', &f.buf), Some(5));
-                                                   // open a line above: everything shifts by 2 ("x\n")
+    // open a line above: everything shifts by 2 ("x\n")
     f.feed(["g", "g"]);
     f.feed(["o"]);
     f.type_text("x");
@@ -861,8 +871,8 @@ fn visual_marks_shift_and_gv_tracks_the_text() {
     assert_eq!(f.text(), "aa\nx\nbbbb\n");
     assert_eq!(f.vim.marks.resolve('<', &f.buf), Some(5));
     assert_eq!(f.vim.marks.resolve('>', &f.buf), Some(7)); // last selected character (E3)
-                                                   // gv restores the selection over the SHIFTED text (9.1 oracle matrix,
-    // audit C12: CHARWISE gv is a reversed selection — anchor at the last character, cursor at the start)
+                                                           // gv restores the selection over the SHIFTED text (9.1 oracle matrix,
+                                                           // audit C12: CHARWISE gv is a reversed selection — anchor at the last character, cursor at the start)
     f.feed(["g", "v"]);
     assert!(matches!(f.vim.mode(), vimcore::Mode::Visual { .. }));
     assert_eq!(
@@ -908,7 +918,7 @@ fn ex_set_changes_options() {
     f.feed([":", "s", "e", "t", " ", "h", "l", "s", "!", "<CR>"]);
     assert!(f.vim.options.hlsearch);
     assert_eq!(f.host.highlights.len(), 1); // "foo" is highlighted again
-    // numeric form
+                                            // numeric form
     f.feed([":", "s", "e", "t", " ", "t", "s", "=", "8", "<CR>"]);
     assert_eq!(f.vim.options.tabstop, 8);
     // unknown option rings the bell and stops
@@ -1044,7 +1054,9 @@ fn dot_repeats_open_line() {
 #[test]
 fn dot_ignores_ex_substitute_and_replays_prior_change() {
     let mut f = Fixture::at("foo\nkeep foo\nmore\n", 0, 0);
-    f.feed([":", "s", "/", "f", "o", "o", "/", "b", "a", "r", "/", "<CR>"]);
+    f.feed([
+        ":", "s", "/", "f", "o", "o", "/", "b", "a", "r", "/", "<CR>",
+    ]);
     assert_eq!(f.text(), "bar\nkeep foo\nmore\n");
     // vim 9.1 (round 30 typeahead evidence): `.` replays only normal-mode changes — `:s` does not
     // enter the replay ledger. Was the last change here the typed session before the substitution?
@@ -1707,7 +1719,11 @@ fn gi_inserts_at_last_insert_exit() {
     f.feed(["g", "g"]); // move away
     f.feed(["g", "i"]);
     assert_eq!(f.vim.mode(), vimcore::Mode::Insert);
-    assert_eq!(f.cursor(), 8, "gi parks one past the last inserted character (vim 9.1, audit E9)");
+    assert_eq!(
+        f.cursor(),
+        8,
+        "gi parks one past the last inserted character (vim 9.1, audit E9)"
+    );
     f.type_text("?");
     f.feed(["<Esc>"]);
     // gi parks one past the '!' (E9), so the typed ? lands after it

@@ -79,7 +79,11 @@ fn till_target_at_line_start_fails_instead_of_crossing_lines() {
     // the x of `tx` sits at line start: vim fails with a bell; the old implementation
     // parked the cursor on the same line's `\n`
     let f = edit("xabc\nxabc", 1, 2, &["t", "x"]);
-    assert_eq!(f.line(), 1, "on a failed motion the cursor should stay on the original line");
+    assert_eq!(
+        f.line(),
+        1,
+        "on a failed motion the cursor should stay on the original line"
+    );
 }
 
 #[test]
@@ -112,12 +116,26 @@ fn till_finds_within_line_still_works() {
 fn uppercase_register_appends() {
     let mut f = Fixture::at("one\ntwo\nthree\n", 0, 0);
     f.feed(["\"", "a", "y", "y", "j", "\"", "A", "y", "y"]);
-    let reg = f.vim.registers.lock().unwrap().get('a').cloned().expect("register a");
+    let reg = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('a')
+        .cloned()
+        .expect("register a");
     assert_eq!(reg.text, "one\ntwo\n");
     assert_eq!(reg.kind, RegisterKind::Linewise);
     // unnamed points at the merged whole (vim: the unnamed register is an alias of
     // the last written register)
-    let unnamed = f.vim.registers.lock().unwrap().get(UNNAMED).cloned().unwrap();
+    let unnamed = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get(UNNAMED)
+        .cloned()
+        .unwrap();
     assert_eq!(unnamed.text, "one\ntwo\n");
 }
 
@@ -126,7 +144,10 @@ fn uppercase_charwise_append() {
     let mut f = Fixture::at("abcd", 0, 0);
     f.feed(["\"", "a", "y", "l", "l", "\"", "A", "y", "l"]);
     let reg = f.vim.registers.lock().unwrap().get('a').cloned().unwrap();
-    assert_eq!(reg.text, "ab", "charwise append should concatenate into the same register");
+    assert_eq!(
+        reg.text, "ab",
+        "charwise append should concatenate into the same register"
+    );
     assert_eq!(reg.kind, RegisterKind::Charwise);
 }
 
@@ -136,7 +157,11 @@ fn uppercase_delete_appends_and_pastes() {
     f.feed(["\"", "a", "d", "d"]); // "a = "aa\n", bb,cc remain
     f.feed(["\"", "A", "d", "d"]); // delete bb → "a = "aa\nbb\n", cc remains
     f.feed(["\"", "a", "p"]); // paste out the merged two lines
-    assert_eq!(f.text(), "cc\naa\nbb\n", "the appended deletes should paste out as one block");
+    assert_eq!(
+        f.text(),
+        "cc\naa\nbb\n",
+        "the appended deletes should paste out as one block"
+    );
 }
 
 // ---- empty text objects -----------------------------------------------------------------
@@ -147,7 +172,11 @@ fn ci_quote_on_empty_pair_enters_insert() {
     f.feed(["c", "i", "\""]);
     f.type_text("x");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "\"x\"", "insertion should work inside empty quotes");
+    assert_eq!(
+        f.text(),
+        "\"x\"",
+        "insertion should work inside empty quotes"
+    );
 }
 
 #[test]
@@ -156,7 +185,11 @@ fn ci_paren_on_empty_pair_enters_insert() {
     f.feed(["c", "i", "("]);
     f.type_text("y");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "f(y)", "insertion should work inside empty parens");
+    assert_eq!(
+        f.text(),
+        "f(y)",
+        "insertion should work inside empty parens"
+    );
 }
 
 #[test]
@@ -166,14 +199,22 @@ fn ci_paren_with_cursor_on_open_paren() {
     f.feed(["c", "i", "("]);
     f.type_text("x");
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "(x)", "with the cursor on ( the inside of the parens should be selected");
+    assert_eq!(
+        f.text(),
+        "(x)",
+        "with the cursor on ( the inside of the parens should be selected"
+    );
 }
 
 #[test]
 fn visual_i_paren_on_empty_pair_collapses() {
     let mut f = Fixture::at("()", 0, 0);
     f.feed(["v", "i", "("]);
-    assert_eq!(f.cursor(), 1, "an empty selection should collapse to the inner span's start");
+    assert_eq!(
+        f.cursor(),
+        1,
+        "an empty selection should collapse to the inner span's start"
+    );
 }
 
 // ---- C-e / C-y and Tab --------------------------------------------------------------
@@ -242,7 +283,11 @@ fn substitute_i_flag_forces_case_insensitive() {
     f.feed([
         ":", "s", "/", "F", "o", "o", "/", "X", "/", "g", "i", "<CR>",
     ]);
-    assert_eq!(f.text(), "X X X", "the i flag should force case-insensitive matching");
+    assert_eq!(
+        f.text(),
+        "X X X",
+        "the i flag should force case-insensitive matching"
+    );
 }
 
 #[test]
@@ -251,7 +296,11 @@ fn substitute_capital_i_flag_forces_case_sensitive() {
     f.feed([
         ":", "%", "s", "/", "f", "o", "o", "/", "X", "/", "g", "I", "<CR>",
     ]);
-    assert_eq!(f.text(), "Foo X FOO", "the I flag should force case-sensitive matching");
+    assert_eq!(
+        f.text(),
+        "Foo X FOO",
+        "the I flag should force case-sensitive matching"
+    );
 }
 
 // ---- marks in Ex ranges -----------------------------------------------------------------
@@ -263,7 +312,11 @@ fn mark_range_substitute() {
     f.feed([
         ":", "'", "a", ",", "'", "b", "s", "/", "f", "o", "o", "/", "b", "a", "r", "/", "<CR>",
     ]);
-    assert_eq!(f.text(), "x\nbar\nbar\nfoo\nx", "both lines of the 'a,'b range should be substituted");
+    assert_eq!(
+        f.text(),
+        "x\nbar\nbar\nfoo\nx",
+        "both lines of the 'a,'b range should be substituted"
+    );
 }
 
 // ---- @: repeats the last Ex command ------------------------------------------------------
@@ -303,7 +356,11 @@ fn replace_mode_backspace_restores_overwritten_chars() {
         f.feed_raw(Key::named("backspace"));
     }
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "abcdef", "char-by-char BS should fully restore the original text");
+    assert_eq!(
+        f.text(),
+        "abcdef",
+        "char-by-char BS should fully restore the original text"
+    );
 }
 
 #[test]
@@ -329,9 +386,16 @@ fn gq_wraps_by_display_width_for_cjk() {
     f.feed(["g", "q", "q"]);
     for line in f.text().lines() {
         let w: usize = line.chars().map(vimcore::buffer::char_display_width).sum();
-        assert!(w <= 10, "after wrapping each line's display width must not exceed textwidth: {line}");
+        assert!(
+            w <= 10,
+            "after wrapping each line's display width must not exceed textwidth: {line}"
+        );
     }
-    assert_eq!(f.text().lines().count(), 3, "5 words should wrap into 3 lines of 2+2+1");
+    assert_eq!(
+        f.text().lines().count(),
+        3,
+        "5 words should wrap into 3 lines of 2+2+1"
+    );
 }
 
 // ---- :q / :q! forced flag --------------------------------------------------------------------
@@ -364,7 +428,10 @@ fn search_history_is_shared_between_slash_and_question() {
     feed(&mut f, "/abc<CR>");
     feed(&mut f, "?"); // open the ? prompt without executing
     f.feed_raw(Key::named("up"));
-    assert_eq!(f.vim.cmdline.buffer, "abc", "? should be able to browse the history of /");
+    assert_eq!(
+        f.vim.cmdline.buffer, "abc",
+        "? should be able to browse the history of /"
+    );
 }
 
 // ---- misc: register-group regression guard --------------------------------------------------------
@@ -374,7 +441,12 @@ fn yank_register_roundtrip_intact() {
     let mut f = Fixture::at("hello", 0, 0);
     f.feed(["y", "y"]);
     assert_eq!(
-        f.vim.registers.lock().unwrap().get(YANK).map(|r| r.text.clone()),
+        f.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get(YANK)
+            .map(|r| r.text.clone()),
         Some("hello\n".into())
     );
     assert_eq!(

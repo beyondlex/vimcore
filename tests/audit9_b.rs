@@ -62,8 +62,17 @@ fn e9_1_block_dollar_left_edge_is_anchor_column() {
 // BlockChangeToEnd → "Z\nZ\ndef\n" (block-level, register blockwise).
 #[test]
 fn e9_2_block_S_is_linewise_change() {
-    let f = run("long line here\nabc\ndef\n", 0, 0, "<C-v> j l l S <t:Z> <Esc>");
-    assert_eq!(f.text(), "Z\ndef\n", "vim 9.1: block S = whole-line linewise change");
+    let f = run(
+        "long line here\nabc\ndef\n",
+        0,
+        0,
+        "<C-v> j l l S <t:Z> <Esc>",
+    );
+    assert_eq!(
+        f.text(),
+        "Z\ndef\n",
+        "vim 9.1: block S = whole-line linewise change"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -78,7 +87,11 @@ fn e9_2_block_S_is_linewise_change() {
 fn e9_3_block_A_parks_on_first_row_left_edge() {
     let f = run("abcdef\nghijkl\nmnopqr\n", 0, 1, "<C-v> j l A <t:Z> <Esc>");
     assert_eq!(f.text(), "abcZdef\nghiZjkl\nmnopqr\n");
-    assert_eq!(f.cursor(), 1, "vim 9.1: after exiting `A` the cursor parks on the first row's block left edge (column 2)");
+    assert_eq!(
+        f.cursor(),
+        1,
+        "vim 9.1: after exiting `A` the cursor parks on the first row's block left edge (column 2)"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -90,9 +103,18 @@ fn e9_3_block_A_parks_on_first_row_left_edge() {
 // on the **last row**, so the cursor ended on the last row after exit (2,1).
 #[test]
 fn e9_4_block_c_parks_on_first_row() {
-    let f = run("long line here\nabc\ndef\n", 0, 0, "<C-v> j l l c <t:Z> <Esc>");
+    let f = run(
+        "long line here\nabc\ndef\n",
+        0,
+        0,
+        "<C-v> j l l c <t:Z> <Esc>",
+    );
     assert_eq!(f.text(), "Zg line here\nZ\ndef\n");
-    assert_eq!(f.line(), 0, "vim 9.1: block `c` types on the first row and parks there");
+    assert_eq!(
+        f.line(),
+        0,
+        "vim 9.1: block `c` types on the first row and parks there"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -102,9 +124,18 @@ fn e9_4_block_c_parks_on_first_row() {
 // vim 9.1: text "Z\nZ\ndef\n", cursor (1,1) = the first row. The engine's old code parked on the last row (2,1).
 #[test]
 fn e9_5_block_C_parks_on_first_row() {
-    let f = run("long line here\nabc\ndef\n", 0, 0, "<C-v> j l l C <t:Z> <Esc>");
+    let f = run(
+        "long line here\nabc\ndef\n",
+        0,
+        0,
+        "<C-v> j l l C <t:Z> <Esc>",
+    );
     assert_eq!(f.text(), "Z\nZ\ndef\n");
-    assert_eq!(f.line(), 0, "vim 9.1: block `C` types on the first row and parks there");
+    assert_eq!(
+        f.line(),
+        0,
+        "vim 9.1: block `C` types on the first row and parks there"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -118,7 +149,11 @@ fn e9_5_block_C_parks_on_first_row() {
 #[test]
 fn e9_6_block_l_advances_by_display_width_wide_char() {
     let f = run("中文字\n中文字\n", 0, 0, "<C-v> j l x");
-    assert_eq!(f.text(), "字\n字\n", "vim 9.1: for a wide char `l` advances 2 cells, deleting 中文");
+    assert_eq!(
+        f.text(),
+        "字\n字\n",
+        "vim 9.1: for a wide char `l` advances 2 cells, deleting 中文"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -134,7 +169,11 @@ fn e9_6_block_l_advances_by_display_width_wide_char() {
 #[test]
 fn e9_7_block_on_tab_row_uses_tabstop_columns() {
     let f = run("\tabc\n\tdef\n", 0, 0, "<C-v> j l d");
-    assert_eq!(f.text(), "bc\nef\n", "vim 9.1: block left edge = the TAB's start column 0, covering TAB+'a'");
+    assert_eq!(
+        f.text(),
+        "bc\nef\n",
+        "vim 9.1: block left edge = the TAB's start column 0, covering TAB+'a'"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -146,5 +185,9 @@ fn e9_7_block_on_tab_row_uses_tabstop_columns() {
 fn e9_8_block_dollar_A_parks_on_anchor_column() {
     let f = run("abcdef\ngh\nijklmn\n", 0, 2, "<C-v> j $ A <t:Z> <Esc>");
     assert_eq!(f.text(), "abcdefZ\nghZ\nijklmn\n");
-    assert_eq!(f.cursor(), 2, "vim 9.1: after a `$` block A the cursor parks on the first row's anchor column 3");
+    assert_eq!(
+        f.cursor(),
+        2,
+        "vim 9.1: after a `$` block A the cursor parks on the first row's anchor column 3"
+    );
 }

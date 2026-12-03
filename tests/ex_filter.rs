@@ -17,21 +17,26 @@ fn percent_filter_whole_buffer() {
         "hello\nworld\n",
         0,
         0,
-        &[":", "%", "!", "t", "r", " ", "a", "-", "z", " ", "A", "-", "Z", "<CR>"],
+        &[
+            ":", "%", "!", "t", "r", " ", "a", "-", "z", " ", "A", "-", "Z", "<CR>",
+        ],
     );
-    assert_eq!(f.text(), "HELLO\nWORLD\n", "vim: %!tr filters the whole buffer");
+    assert_eq!(
+        f.text(),
+        "HELLO\nWORLD\n",
+        "vim: %!tr filters the whole buffer"
+    );
 }
 
 /// `:2!rev`: filtering over a single-line range, other lines untouched.
 #[test]
 fn single_line_range_filter() {
-    let f = edit(
-        "ab\ncd\n",
-        1,
-        0,
-        &[":", "2", "!", "r", "e", "v", "<CR>"],
+    let f = edit("ab\ncd\n", 1, 0, &[":", "2", "!", "r", "e", "v", "<CR>"]);
+    assert_eq!(
+        f.text(),
+        "ab\ndc\n",
+        "vim: 2!rev filters only the second line"
     );
-    assert_eq!(f.text(), "ab\ndc\n", "vim: 2!rev filters only the second line");
 }
 
 /// Clamping inside a range (E16, then an explicit clamp to tolerate `:2,99!...`) — no: vim reports
@@ -45,7 +50,11 @@ fn out_of_buffer_range_still_e16() {
         0,
         &[":", "2", ",", "9", "!", "r", "e", "v", "<CR>"],
     );
-    assert_eq!(f.text(), "ab\ncd\n", "vim: out-of-range plus command = E16, buffer untouched");
+    assert_eq!(
+        f.text(),
+        "ab\ncd\n",
+        "vim: out-of-range plus command = E16, buffer untouched"
+    );
     assert!(
         f.host.statuses.iter().any(|s| s.contains("E16")),
         "must report E16: {:?}",
@@ -64,7 +73,11 @@ fn bare_bang_is_shell_escape() {
         0,
         &[":", "!", "e", "c", "h", "o", " ", "h", "i", "<CR>"],
     );
-    assert_eq!(f.text(), "hello\n", "vim: a bare :! does not change the buffer");
+    assert_eq!(
+        f.text(),
+        "hello\n",
+        "vim: a bare :! does not change the buffer"
+    );
     assert!(
         f.host.statuses.iter().any(|s| s.contains("hi")),
         "the output must reach the status line: {:?}",
@@ -98,7 +111,11 @@ fn percent_filter_is_undoable() {
     );
     assert_eq!(f.text(), "HELLO\nWORLD\n");
     f.feed(["u"]);
-    assert_eq!(f.text(), "hello\nworld\n", "vim: the filter is undone in one step");
+    assert_eq!(
+        f.text(),
+        "hello\nworld\n",
+        "vim: the filter is undone in one step"
+    );
 }
 
 /// The `|` inside `:` belongs to the shell: the output of `:!echo 'a|b'` contains `|` (vim does no

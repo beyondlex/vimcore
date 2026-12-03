@@ -13,7 +13,6 @@ use common::{assert_addressable, xorshift};
 
 use vimcore::key::parse_key_sequence;
 
-
 const KEYS: &[&str] = &[
     // Paths fixed this round
     "gq}", "gqq", "gww", "gqgq", "v$gq", "<C-v>jU", "<C-v>ju", "<C-v>j~", "Vp", "vp", "VP", "&",

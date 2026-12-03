@@ -192,7 +192,11 @@ fn move_to_search_address() {
     // `:2t/c` copies after the /c hit
     let mut f = Fixture::new("a\nb\nc\nd\ne\n");
     ex(&mut f, "2t/c");
-    assert_eq!(f.text(), "a\nb\nc\nb\nd\ne\n", "`:2t/c` should copy after /c");
+    assert_eq!(
+        f.text(),
+        "a\nb\nc\nb\nd\ne\n",
+        "`:2t/c` should copy after /c"
+    );
 }
 
 // oracle: the error messages for `:m` destination addresses each differ (the old engine always gave E16):

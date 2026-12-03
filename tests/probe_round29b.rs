@@ -15,7 +15,11 @@ fn probe_block_change_backspace_shrinks_replica() {
     f.type_text("XY");
     f.feed_raw(Key::backspace()); // remove Y → net input X
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "aXcd\neXgh\n", "the replica must match the net input of the typed line");
+    assert_eq!(
+        f.text(),
+        "aXcd\neXgh\n",
+        "the replica must match the net input of the typed line"
+    );
 }
 
 /// Probe B: block-visual `c` with an immediate Esc — the selected columns are deleted, the lines
@@ -27,7 +31,11 @@ fn probe_block_change_empty_escape() {
         f.feed(["<C-v>", "j", "c", "<Esc>"]);
         f
     };
-    assert_eq!(f.text(), "acd\negh\n", "the selected columns (b/f) are deleted, no replica at all");
+    assert_eq!(
+        f.text(),
+        "acd\negh\n",
+        "the selected columns (b/f) are deleted, no replica at all"
+    );
 }
 
 /// Probe C: `$` block delete empties the selected lines (vim: deletes 0..end of line content, not
@@ -39,7 +47,11 @@ fn probe_dot_after_dollar_block_delete() {
     f.feed(["<C-v>", "j", "$", "d"]);
     assert_eq!(f.text(), "\n\neee fff\n");
     f.feed(["."]);
-    assert_eq!(f.text(), "\n\neee fff\n", "replaying `.` onto an empty line is a safe no-op");
+    assert_eq!(
+        f.text(),
+        "\n\neee fff\n",
+        "replaying `.` onto an empty line is a safe no-op"
+    );
 }
 
 /// Probe D: `~` on an empty line is a no-op and does not panic.
@@ -104,7 +116,11 @@ fn probe_pending_prefix_escape_is_quiet() {
     f.feed(["g", "<Esc>"]);
     f.feed(["g", "u", "<Esc>"]);
     f.feed(["3", "<Esc>"]);
-    assert_eq!(f.host.bells, 0, "cancelling a prefix must be quiet, got {} bells", f.host.bells);
+    assert_eq!(
+        f.host.bells, 0,
+        "cancelling a prefix must be quiet, got {} bells",
+        f.host.bells
+    );
     assert_eq!(f.text(), "abc\n");
     // After a cancel the count must not leak into the next command.
     f.feed(["x"]);
@@ -116,7 +132,11 @@ fn probe_pending_prefix_escape_is_quiet() {
 #[test]
 fn probe_visual_dollar_on_empty_line() {
     let f = edit("a\n\nb\n", 1, 0, &["v", "$", "d"]);
-    assert_eq!(f.text(), "a\nb\n", "the empty line's selection covers the newline, d deletes that empty line");
+    assert_eq!(
+        f.text(),
+        "a\nb\n",
+        "the empty line's selection covers the newline, d deletes that empty line"
+    );
 }
 
 /// Probe K: `:%s/./x/` on an empty buffer — E486, no panic.

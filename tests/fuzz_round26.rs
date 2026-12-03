@@ -57,10 +57,10 @@ const BUFFERS: &[&str] = &[
 const KEY_POOL: &[&str] = &[
     "x", "d", "d", "y", "y", "p", "P", "i", "a", "o", "O", "<Esc>", "u", "<C-r>", "c", "w", "S",
     "J", "~", ">", ">", "<", "<", "D", "C", "s", "r", "x", "<C-a>", "<C-x>", "3", "x", "v", "d",
-    "y", "<C-v>", "I", "A", "d", ":", "e", "s", "c", "\n", "&", ".", "q", "a", "q", "@", "a",
-    "g", "J", "g", "q", "q", "f", "x", "t", "y", "m", "a", "'", "a", "`", "a", "G", "g", "g",
-    "n", "N", "*", "#", "1", "2", "0", "j", "k", "h", "l", "w", "b", "e", "0", "$", "^", "z",
-    "z", "<BS>", "<C-w>", "<Del>", "<C-o>", "x", "g", "u", "u", "g", "U", "U",
+    "y", "<C-v>", "I", "A", "d", ":", "e", "s", "c", "\n", "&", ".", "q", "a", "q", "@", "a", "g",
+    "J", "g", "q", "q", "f", "x", "t", "y", "m", "a", "'", "a", "`", "a", "G", "g", "g", "n", "N",
+    "*", "#", "1", "2", "0", "j", "k", "h", "l", "w", "b", "e", "0", "$", "^", "z", "z", "<BS>",
+    "<C-w>", "<Del>", "<C-o>", "x", "g", "u", "u", "g", "U", "U",
 ];
 
 /// Return to the normal idle state: Esc dismisses the prompt/visual/insert and a pending char
@@ -90,7 +90,11 @@ fn undo_to_bottom(f: &mut Fixture, cap: usize) -> usize {
             return depth;
         }
         depth += 1;
-        assert!(depth <= cap, "the u loop did not reach the history bottom in {cap} steps (mode={:?})", f.vim.mode());
+        assert!(
+            depth <= cap,
+            "the u loop did not reach the history bottom in {cap} steps (mode={:?})",
+            f.vim.mode()
+        );
     }
 }
 
@@ -159,11 +163,7 @@ fn fuzz_history_undo_all_reaches_initial_and_redo_all_restores() {
             let mut f = Fixture::new(initial);
             let steps = 60 + rng.below(140);
             random_walk(&mut f, &mut rng, steps);
-            sweep(
-                &mut f,
-                initial,
-                &format!("seed {seed} round {round}"),
-            );
+            sweep(&mut f, initial, &format!("seed {seed} round {round}"));
         }
     }
 }

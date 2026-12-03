@@ -19,7 +19,11 @@ fn probe_dot_after_macro_session_does_not_rearm_recording() {
     f.type_text("x");
     f.feed(["<Esc>", "q"]);
     assert_eq!(f.text(), "xab\ncd\n");
-    assert_eq!(f.vim.macro_len('a'), 3, "the macro should record the 3 steps [i, Text(x), Esc]");
+    assert_eq!(
+        f.vim.macro_len('a'),
+        3,
+        "the macro should record the 3 steps [i, Text(x), Esc]"
+    );
     assert!(
         f.vim.macro_recording().is_none(),
         "must not still be recording after the macro stops"
@@ -30,17 +34,29 @@ fn probe_dot_after_macro_session_does_not_rearm_recording() {
     // end_command at the tail of complete_char_arg, so last_change holds only
     // [i, Text, Esc].)
     f.feed(["."]);
-    assert_eq!(f.text(), "xxab\ncd\n", "`.` should repeat the insertion of x");
+    assert_eq!(
+        f.text(),
+        "xxab\ncd\n",
+        "`.` should repeat the insertion of x"
+    );
     assert!(
         f.vim.macro_recording().is_none(),
         "`.` replay must not restart macro recording"
     );
-    assert_eq!(f.vim.macro_len('a'), 3, "`.` must not clear/overwrite macro a");
+    assert_eq!(
+        f.vim.macro_len('a'),
+        3,
+        "`.` must not clear/overwrite macro a"
+    );
 
     // the x after `.` is a plain delete (the cursor rests on the first char of the replayed insert).
     f.feed(["x"]);
     assert_eq!(f.text(), "xab\ncd\n", "the x after `.` is a plain delete");
-    assert_eq!(f.vim.macro_len('a'), 3, "macro a should not capture keys after `.`");
+    assert_eq!(
+        f.vim.macro_len('a'),
+        3,
+        "macro a should not capture keys after `.`"
+    );
 }
 
 /// Probe 1b: a macro without edits (`qaq`) must not pollute the `.` replay record.
@@ -51,7 +67,11 @@ fn probe_empty_macro_keeps_last_change() {
     f.feed(["q", "a", "q"]); // empty macro
     f.feed(["G"]); // move the cursor
     f.feed(["."]);
-    assert_eq!(f.text(), "o\n", "`.` should repeat [x] (foo → oo → o), not be overwritten by the empty macro");
+    assert_eq!(
+        f.text(),
+        "o\n",
+        "`.` should repeat [x] (foo → oo → o), not be overwritten by the empty macro"
+    );
 }
 
 /// Probe 2: incsearch preview with an emptied pattern.
@@ -66,7 +86,10 @@ fn probe_incsearch_empty_pattern_restores_previous_highlights() {
     f.feed(["/"]); // open the prompt
     f.feed(["f", "o", "o"]);
     let preview_count = f.host.highlights.len();
-    assert!(preview_count >= 2, "the incsearch preview should show matches of foo");
+    assert!(
+        preview_count >= 2,
+        "the incsearch preview should show matches of foo"
+    );
 
     // clear the prompt: the preview must fall back (no publishing of all zero-width matches).
     f.feed(["<BS>", "<BS>", "<BS>"]);
@@ -131,7 +154,11 @@ fn probe_replace_mode_enter_splits_line() {
         f.feed_raw(Key::named("enter"));
         f
     };
-    assert_eq!(f.text(), "a\nbc\n", "R<CR> splits at the cursor, consuming nothing");
+    assert_eq!(
+        f.text(),
+        "a\nbc\n",
+        "R<CR> splits at the cursor, consuming nothing"
+    );
 }
 
 /// Probe 6: Esc immediately after visual-block `I` (no input) — must not copy, must not panic.
@@ -151,7 +178,11 @@ fn probe_uppercase_append_yank() {
     f.feed(["\"", "A", "y", "y"]); // "A appends two
     f.feed(["G"]);
     f.feed(["\"", "a", "p"]);
-    assert_eq!(f.text(), "one\ntwo\none\ntwo\n", "the append should yield the two lines one+two");
+    assert_eq!(
+        f.text(),
+        "one\ntwo\none\ntwo\n",
+        "the append should yield the two lines one+two"
+    );
 }
 
 /// Probe 8: after blockwise visual `p` replaces using the block register, `gv` restores
@@ -162,5 +193,9 @@ fn probe_block_put_gv_restores_bounds() {
     // block-yank the first column (2 lines × 1 column), then block-put it back.
     f.feed(["<C-v>", "j", "y"]);
     f.feed(["<C-v>", "j", "l", "p"]);
-    assert_eq!(f.text(), "acd\negh\n", "block register lines [a, e] replace [ab, ef] row by row");
+    assert_eq!(
+        f.text(),
+        "acd\negh\n",
+        "block register lines [a, e] replace [ab, ef] row by row"
+    );
 }

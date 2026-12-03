@@ -13,11 +13,10 @@
 
 mod common;
 
-use common::{Fixture, xorshift};
+use common::{xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::key::Key;
 use vimcore::state::Ctx;
-
 
 // 16 seeds × 50 rounds × 100 steps = 80k steps (same order as round13-19)
 const SEEDS: u64 = 16;
@@ -29,10 +28,67 @@ const STEPS: usize = 100;
 // branch hands subsequent chars to a real `sh -c` execution (`>` and other metachars would drop
 // files in cwd). Deterministic coverage of the `!` form lives in tests/ex_filter.rs.
 const EX_ALPHABET: &[char] = &[
-    '0', '1', '2', '3', '9', '$', '%', '.', '\'', '+', '-', ',', ';', ' ', '/', '?', '\\',
-    '&', '|', '~', '{', '}', '(', ')', '[', ']', '<', '>', '#', '*', '^', '=', '"', 'a', 'b', 'd',
-    'e', 'g', 'i', 'j', 'k', 'l', 'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
-    'J', 'S', 'D', '中', '文', '\u{1f600}',
+    '0',
+    '1',
+    '2',
+    '3',
+    '9',
+    '$',
+    '%',
+    '.',
+    '\'',
+    '+',
+    '-',
+    ',',
+    ';',
+    ' ',
+    '/',
+    '?',
+    '\\',
+    '&',
+    '|',
+    '~',
+    '{',
+    '}',
+    '(',
+    ')',
+    '[',
+    ']',
+    '<',
+    '>',
+    '#',
+    '*',
+    '^',
+    '=',
+    '"',
+    'a',
+    'b',
+    'd',
+    'e',
+    'g',
+    'i',
+    'j',
+    'k',
+    'l',
+    'm',
+    'n',
+    'p',
+    'q',
+    'r',
+    's',
+    't',
+    'u',
+    'v',
+    'w',
+    'x',
+    'y',
+    'z',
+    'J',
+    'S',
+    'D',
+    '中',
+    '文',
+    '\u{1f600}',
 ];
 
 /// Normal-mode scatter keys (keep the pipeline from parking in the same state; no full Ex spellings needed).
@@ -88,13 +144,21 @@ fn invariants_hold(f: &Fixture) -> Result<(), String> {
     }
     for (name, off) in f.vim.marks.items() {
         let o = off.min(len);
-        let o = (0..=o).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+        let o = (0..=o)
+            .rev()
+            .find(|i| text.is_char_boundary(*i))
+            .unwrap_or(0);
         if buf.offset_to_line(o) >= buf.line_count() {
             return Err(format!("mark {name} at {o} past last line"));
         }
     }
     // Rendering contract: every highlight range the host receives must be directly sliceable
-    for hl in f.host.highlights.iter().chain(f.host.current_highlight.iter()) {
+    for hl in f
+        .host
+        .highlights
+        .iter()
+        .chain(f.host.current_highlight.iter())
+    {
         if hl.end > len || !text.is_char_boundary(hl.start) || !text.is_char_boundary(hl.end) {
             return Err(format!(
                 "highlight {hl:?} unaddressable (len={len}) in {text:?}"
@@ -112,8 +176,10 @@ fn cmdline_burst(f: &mut Fixture, rng: &mut u64, prompt: char, trace: &mut Vec<S
         // 1/6 chance per step to inject a <...> editing key, otherwise take a char from the alphabet
         if xorshift(rng).is_multiple_of(6) {
             keys.push(
-                ["<BS>", "<C-w>", "<C-u>", "<up>", "<down>", "<left>", "<right>", "<Esc>", "<Tab>"]
-                    [(xorshift(rng) % 9) as usize]
+                [
+                    "<BS>", "<C-w>", "<C-u>", "<up>", "<down>", "<left>", "<right>", "<Esc>",
+                    "<Tab>",
+                ][(xorshift(rng) % 9) as usize]
                     .to_owned(),
             );
         } else {
@@ -191,12 +257,13 @@ fn fuzz_substitute_count_never_slides_start_upward() {
             let changed = f.text().lines().filter(|l| l.starts_with('X')).count();
             // vim model: from the start line, min(n, remaining) lines get changed, all ≥ start
             let expect = (start..start + n).take_while(|&i| i < 10).count();
-            assert_eq!(
-                changed, expect,
-                "n={n} start={start}: got {:?}",
-                f.text()
-            );
-            if let Some((first_changed, _)) = f.text().lines().enumerate().find(|(_, l)| l.starts_with('X')) {
+            assert_eq!(changed, expect, "n={n} start={start}: got {:?}", f.text());
+            if let Some((first_changed, _)) = f
+                .text()
+                .lines()
+                .enumerate()
+                .find(|(_, l)| l.starts_with('X'))
+            {
                 assert_eq!(first_changed, start, "n={n} start={start} slid");
             }
         }

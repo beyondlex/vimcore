@@ -24,7 +24,10 @@ fn ex_range_multibyte_mark_name_no_panic() {
     // `:'中d` once cut 中 mid-byte and panicked in split_at (user-triggerable)
     let f = edit("中文\nabc\n", 0, 0, &[":", "'", "中", "d", "\r"]);
     // vim 9.1: E78: Unknown mark (non-ASCII mark names are invalid)
-    assert_eq!(f.host.statuses.last().map(String::as_str), Some("E78: Unknown mark"));
+    assert_eq!(
+        f.host.statuses.last().map(String::as_str),
+        Some("E78: Unknown mark")
+    );
     assert_eq!(f.buf.line_count(), 2);
 }
 
@@ -39,8 +42,16 @@ fn ex_range_multibyte_after_quote_in_list_no_panic() {
 fn ex_range_offset_chain_accumulates() {
     // :5+2+1d deletes line 8 (vim 9.1); the old implementation parsed only the first
     // segment (+2) and deleted line 5
-    let f = edit("1\n2\n3\n4\n5\n6\n7\n8\n9\n", 0, 0, &[":", "5", "+", "2", "+", "1", "d", "\r"]);
-    assert_eq!(lines(&f), vec!["1\n", "2\n", "3\n", "4\n", "5\n", "6\n", "7\n", "9\n"]);
+    let f = edit(
+        "1\n2\n3\n4\n5\n6\n7\n8\n9\n",
+        0,
+        0,
+        &[":", "5", "+", "2", "+", "1", "d", "\r"],
+    );
+    assert_eq!(
+        lines(&f),
+        vec!["1\n", "2\n", "3\n", "4\n", "5\n", "6\n", "7\n", "9\n"]
+    );
 }
 
 #[test]
@@ -77,7 +88,14 @@ fn b_skips_whitespace_only_line_upward() {
 fn ye_at_last_word_end_yanks_word_only() {
     // the old implementation returned buf.len(), so ye swallowed the trailing newline → "c\n"
     let mut f = edit("abc\n", 0, 2, &["y", "e"]);
-    let unnamed = f.vim.registers.lock().unwrap().get('"').cloned().map(|r| r.text.clone());
+    let unnamed = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('"')
+        .cloned()
+        .map(|r| r.text.clone());
     assert_eq!(unnamed.as_deref(), Some("c"));
     f.feed(["p"]);
     assert_eq!(f.text(), "abcc\n");
@@ -124,7 +142,14 @@ fn daw_on_whitespace_takes_blank_run_plus_next_word() {
 #[test]
 fn yaw_on_whitespace_yanks_blank_run_plus_next_word() {
     let f = edit("foo   bar\n", 0, 4, &["y", "a", "w"]);
-    let unnamed = f.vim.registers.lock().unwrap().get('"').cloned().map(|r| r.text.clone());
+    let unnamed = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('"')
+        .cloned()
+        .map(|r| r.text.clone());
     assert_eq!(unnamed.as_deref(), Some("   bar"));
 }
 
@@ -223,7 +248,12 @@ fn ciquote_inside_string_unchanged() {
 fn substitute_replay_honors_explicit_range() {
     // replaying :3,4s acts on lines 3-4 (the old implementation dropped the range and
     // fell to the cursor line)
-    let mut f = edit("a\naxa\naxa\naxa\na\n", 0, 0, &[":", "2", ",", "4", "s", "/", "a", "/", "b", "/", "\r"]);
+    let mut f = edit(
+        "a\naxa\naxa\naxa\na\n",
+        0,
+        0,
+        &[":", "2", ",", "4", "s", "/", "a", "/", "b", "/", "\r"],
+    );
     f.feed(["g", "g"]);
     f.feed([":", "3", ",", "4", "s", "\r"]);
     assert_eq!(lines(&f), vec!["a\n", "bxa\n", "bxb\n", "bxb\n", "a\n"]);
@@ -232,8 +262,20 @@ fn substitute_replay_honors_explicit_range() {
 #[test]
 fn substitute_updates_search_state() {
     // after :s, @/ holds the substitute pattern and n searches with it (vim)
-    let mut f = edit("axa\nbxb\n", 0, 0, &[":", "s", "/", "x", "/", "Y", "/", "\r"]);
-    let slash = f.vim.registers.lock().unwrap().get('/').cloned().map(|r| r.text.clone());
+    let mut f = edit(
+        "axa\nbxb\n",
+        0,
+        0,
+        &[":", "s", "/", "x", "/", "Y", "/", "\r"],
+    );
+    let slash = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('/')
+        .cloned()
+        .map(|r| r.text.clone());
     assert_eq!(slash.as_deref(), Some("x"));
     f.feed(["n"]);
     assert_eq!(f.cursor(), 5); // the second x
@@ -264,14 +306,31 @@ fn delete_blackhole_register_stays_empty() {
 fn delete_explicit_count_one_anchors_at_last_line() {
     // :1,2d 1 deletes line 2 (an explicit count re-anchors even when it is 1; the old
     // implementation deleted 1-2)
-    let f = edit("a\nb\nc\n", 0, 0, &[":", "1", ",", "2", "d", " ", "1", "\r"]);
+    let f = edit(
+        "a\nb\nc\n",
+        0,
+        0,
+        &[":", "1", ",", "2", "d", " ", "1", "\r"],
+    );
     assert_eq!(lines(&f), vec!["a\n", "c\n"]);
 }
 
 #[test]
 fn yank_explicit_count_one_takes_last_line_only() {
-    let f = edit("a\nb\nc\n", 0, 0, &[":", "1", ",", "2", "y", " ", "1", "\r"]);
-    let zero = f.vim.registers.lock().unwrap().get('0').cloned().map(|r| r.text.clone());
+    let f = edit(
+        "a\nb\nc\n",
+        0,
+        0,
+        &[":", "1", ",", "2", "y", " ", "1", "\r"],
+    );
+    let zero = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('0')
+        .cloned()
+        .map(|r| r.text.clone());
     assert_eq!(zero.as_deref(), Some("b\n"));
 }
 
@@ -314,7 +373,11 @@ fn shift_in_range_reports_e16_when_out_of_range() {
     let last = f.host.statuses.last().map(String::as_str).unwrap_or("");
     assert!(last.starts_with("E16"), "got {last:?}");
     let f = edit("a\nb\n", 0, 0, &[":", "2", ">", "\r"]);
-    assert_eq!(f.text(), "a\n    b\n", ":2> should shift line 2 right (et → 4 spaces)");
+    assert_eq!(
+        f.text(),
+        "a\n    b\n",
+        ":2> should shift line 2 right (et → 4 spaces)"
+    );
     assert!(
         !f.host.statuses.iter().any(|s| s.starts_with("E492")),
         ":2> is not an unknown command: {:?}",
@@ -328,7 +391,10 @@ fn visual_scroll_commands_keep_selection() {
     // loop closed; vim behavior)
     let mut f = edit("one\ntwo\nthree\nfour\nfive\n", 0, 0, &["V", "j"]);
     f.feed(["z", "z"]);
-    assert!(matches!(f.vim.mode(), vimcore::Mode::Visual { .. }), "selection survives zz");
+    assert!(
+        matches!(f.vim.mode(), vimcore::Mode::Visual { .. }),
+        "selection survives zz"
+    );
     assert_eq!(f.host.scrolled_to.last(), Some(&1));
     f.feed(["z", "t"]);
     assert!(matches!(f.vim.mode(), vimcore::Mode::Visual { .. }));
@@ -350,5 +416,9 @@ fn marks_listing_dedupes_user_set_dot() {
         .iter()
         .filter(|s| s.starts_with(" ."))
         .count();
-    assert_eq!(dot_rows, 1, "dot mark listed once, got {:?}", f.host.statuses);
+    assert_eq!(
+        dot_rows, 1,
+        "dot mark listed once, got {:?}",
+        f.host.statuses
+    );
 }

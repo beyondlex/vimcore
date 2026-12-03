@@ -21,11 +21,10 @@
 
 mod common;
 
-use common::{Fixture, xorshift, assert_addressable};
+use common::{assert_addressable, xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::key::parse_key_sequence;
 use vimcore::state::Ctx;
-
 
 // 16 seeds × 60 rounds × 120 steps ≈ 115k steps (same budget as round13)
 const SEEDS: u64 = 16;
@@ -292,12 +291,9 @@ fn fuzz_round14_holds_invariants() {
             let mut f = common::Fixture::new(initial);
             // half the seeds carry `nnoremap j gj`: the cmd_seq guard + expansion replay stay under barrage
             if seed.is_multiple_of(2) {
-                f.vim.keymaps.map_str_noremap(
-                    vimcore::keymap::ModeClass::Normal,
-                    "j",
-                    "gj",
-                    true,
-                );
+                f.vim
+                    .keymaps
+                    .map_str_noremap(vimcore::keymap::ModeClass::Normal, "j", "gj", true);
             }
             let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
             f.vim.set_cursor_offset(&f.buf, cur);
@@ -336,7 +332,10 @@ fn fuzz_round14_holds_invariants() {
                 }
                 let refreshed = step % 16 == 0;
                 if refreshed {
-                    let mut hl = Ctx { buf: &mut f.buf, host: &mut f.host };
+                    let mut hl = Ctx {
+                        buf: &mut f.buf,
+                        host: &mut f.host,
+                    };
                     f.vim.refresh_highlights(&mut hl);
                 }
                 let ctx = format!("seed {seed} round {round} step {step} key {k}");
@@ -368,8 +367,7 @@ fn fuzz_round14_semantic_invariants() {
         for step in 0..60 {
             // 1) till-repeat semantics: after parking, `;` must advance or fail (bell);
             //    never allow moved=true with an unchanged offset
-            let find_char = ['2', '3', 'x', '中']
-                [(xorshift(&mut state) as usize) % 4];
+            let find_char = ['2', '3', 'x', '中'][(xorshift(&mut state) as usize) % 4];
             f.feed(["t"]);
             f.type_text(&find_char.to_string());
             let before = f.vim.cursor_offset();

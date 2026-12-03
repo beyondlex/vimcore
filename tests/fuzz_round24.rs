@@ -23,7 +23,10 @@ use vimcore::buffer::VimBuffer;
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         self.0 >> 33
     }
     fn below(&mut self, n: usize) -> usize {
@@ -59,12 +62,97 @@ const CLUSTER_CORPUS: &[&str] = &[
 
 /// Key pool: covering motion/edit/char-arg/visual/Ex entry.
 const KEY_POOL: &[&str] = &[
-    "h", "l", "j", "k", "w", "b", "e", "0", "$", "^", "g", "_", "x", "X", "p", "P", "d", "d", "c",
-    "c", "y", "y", "r", "x", "r", "<CR>", "~", "g", "u", "u", "g", "U", "U", "f", "x", "F", "x",
-    "t", "x", "T", "x", ";", ",", "i", "a", "o", "<Esc>", "<BS>", "<C-w>", "<C-u>", "v", "V",
-    "<C-v>", "d", "y", ">", "<", "g", "q", "q", "q", "J", "d", "p", "*", "n", "N", "1", "2", "3",
-    ":", "s/x/Y/g\n", "/", "a\n", "<CR>", "u", ".", "g", "v", "d", "a", "w", "c", "i", "w",
-    "d", "t", "x", "y", "t", "x",
+    "h",
+    "l",
+    "j",
+    "k",
+    "w",
+    "b",
+    "e",
+    "0",
+    "$",
+    "^",
+    "g",
+    "_",
+    "x",
+    "X",
+    "p",
+    "P",
+    "d",
+    "d",
+    "c",
+    "c",
+    "y",
+    "y",
+    "r",
+    "x",
+    "r",
+    "<CR>",
+    "~",
+    "g",
+    "u",
+    "u",
+    "g",
+    "U",
+    "U",
+    "f",
+    "x",
+    "F",
+    "x",
+    "t",
+    "x",
+    "T",
+    "x",
+    ";",
+    ",",
+    "i",
+    "a",
+    "o",
+    "<Esc>",
+    "<BS>",
+    "<C-w>",
+    "<C-u>",
+    "v",
+    "V",
+    "<C-v>",
+    "d",
+    "y",
+    ">",
+    "<",
+    "g",
+    "q",
+    "q",
+    "q",
+    "J",
+    "d",
+    "p",
+    "*",
+    "n",
+    "N",
+    "1",
+    "2",
+    "3",
+    ":",
+    "s/x/Y/g\n",
+    "/",
+    "a\n",
+    "<CR>",
+    "u",
+    ".",
+    "g",
+    "v",
+    "d",
+    "a",
+    "w",
+    "c",
+    "i",
+    "w",
+    "d",
+    "t",
+    "x",
+    "y",
+    "t",
+    "x",
 ];
 
 /// In normal mode the cursor must rest on a char of display width ≥ 1 (a cluster start)
@@ -119,7 +207,10 @@ fn fuzz_cluster_corpus_never_parks_cursor_on_zero_width_char() {
                 // host-rendered insert bar with different semantics); in insert mode the
                 // cursor may sit past line end / after a cluster (while typing)
                 if matches!(f.vim.mode(), vimcore::mode::Mode::Normal) {
-                    assert_cursor_on_visible_char(&f, &format!("{context} step#{step} keys={log:?}"));
+                    assert_cursor_on_visible_char(
+                        &f,
+                        &format!("{context} step#{step} keys={log:?}"),
+                    );
                 }
             }
             // wrap-up: after Esc parks, the invariant must hold

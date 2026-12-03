@@ -19,10 +19,9 @@
 
 mod common;
 
-use common::{Fixture, xorshift, assert_addressable};
+use common::{assert_addressable, xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::state::Ctx;
-
 
 // 16 seeds × 60 rounds × 120 steps ≈ 115k steps (same budget as round13/14)
 const SEEDS: u64 = 16;
@@ -252,12 +251,9 @@ fn fuzz_round15_holds_invariants() {
             // Half of the seeds carry `nnoremap j gj` (the round14 precedent): the pending-key
             // guard and the mapping-expansion replay stay under barrage
             if seed % 2 == 0 {
-                f.vim.keymaps.map_str_noremap(
-                    vimcore::keymap::ModeClass::Normal,
-                    "j",
-                    "gj",
-                    true,
-                );
+                f.vim
+                    .keymaps
+                    .map_str_noremap(vimcore::keymap::ModeClass::Normal, "j", "gj", true);
             }
             let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
             f.vim.set_cursor_offset(&f.buf, cur);
@@ -284,7 +280,11 @@ fn fuzz_round15_holds_invariants() {
                     };
                     let _ = f.vim.handle_key(&mut ctx, key);
                 }
-                check_invariants(&f, &f.text(), &format!("seed{seed} r{round} s{step} k{}", KEYS[idx]));
+                check_invariants(
+                    &f,
+                    &f.text(),
+                    &format!("seed{seed} r{round} s{step} k{}", KEYS[idx]),
+                );
             }
         }
     }

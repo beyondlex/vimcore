@@ -13,10 +13,9 @@
 
 mod common;
 
-use common::{Fixture, xorshift, assert_addressable};
+use common::{assert_addressable, xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::key::parse_key_sequence;
-
 
 const KEYS: &[&str] = &[
     // New this round: Ex-range offset chains and multibyte marks (fixed paths)
@@ -264,9 +263,19 @@ fn ex_range_garbage_never_panics() {
     let addresses = [
         "", ".", "$", "%", "0", "1", "5", "99", "'a", "'中", "'<", "'>", "''",
     ];
-    let offsets = ["", "+1", "-1", "+2-1", "+99", "-99", "+99999999999999999999"];
+    let offsets = [
+        "",
+        "+1",
+        "-1",
+        "+2-1",
+        "+99",
+        "-99",
+        "+99999999999999999999",
+    ];
     let seps = [",", ";"];
-    let commands = ["", "d", "d _", "d +", "y", "y a", "j", "j!", "s", "sort", ">", "w", "q", "1"];
+    let commands = [
+        "", "d", "d _", "d +", "y", "y a", "j", "j!", "s", "sort", ">", "w", "q", "1",
+    ];
     let buffers = ["a\nb\nc\nd\ne\n", "中文\nabc\n", ""];
     let mut state: u64 = 0xCAFE_0001;
     for round in 0..600 {

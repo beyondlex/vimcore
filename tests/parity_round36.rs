@@ -67,9 +67,17 @@ fn r36_1_q_does_not_open_a_recording_while_a_register_executes() {
 fn r36_2_q_does_not_stop_a_live_recording_while_a_register_executes() {
     let mut f = Fixture::new("qfoo\n");
     f.feed(["\"", "c", "y", "l"]);
-    assert_eq!(f.vim.macro_len('c'), 0, "not yet synced into the macro table (lands on @c)");
+    assert_eq!(
+        f.vim.macro_len('c'),
+        0,
+        "not yet synced into the macro table (lands on @c)"
+    );
     f.feed(["q", "a"]);
-    assert_eq!(f.vim.macro_recording(), Some('a'), "qa starts the recording");
+    assert_eq!(
+        f.vim.macro_recording(),
+        Some('a'),
+        "qa starts the recording"
+    );
     f.feed(["@", "c"]);
     assert_eq!(
         f.vim.macro_recording(),
@@ -78,7 +86,11 @@ fn r36_2_q_does_not_stop_a_live_recording_while_a_register_executes() {
     );
     f.feed(["x"]);
     f.feed(["q"]);
-    assert_eq!(f.vim.macro_recording(), None, "only the trailing hand-typed q stops it");
+    assert_eq!(
+        f.vim.macro_recording(),
+        None,
+        "only the trailing hand-typed q stops it"
+    );
     assert_eq!(
         f.vim.macro_len('a'),
         3,
@@ -104,7 +116,11 @@ fn r36_3_self_replaying_macro_terminates_with_a_bounded_queue() {
         f.vim.is_idle(),
         "a self-recursive macro must be closed by the safety valve, leaving no pending queue"
     );
-    assert_eq!(f.text(), "@afoo\n", "playback must not change the buffer text");
+    assert_eq!(
+        f.text(),
+        "@afoo\n",
+        "playback must not change the buffer text"
+    );
 }
 
 // ---- R36-4: a self-referencing `:@` must hit vim's E169, not a stack overflow --
@@ -125,7 +141,9 @@ fn r36_3_self_replaying_macro_terminates_with_a_bounded_queue() {
 fn r36_4_recursive_at_command_stops_at_e169() {
     let mut f = Fixture::new("foo\nbar\n");
     f.vim
-        .registers.lock().unwrap()
+        .registers
+        .lock()
+        .unwrap()
         .store_named_plain('b', "@b".to_owned());
     f.feed([":", "@", "b", "<CR>"]);
     assert!(
@@ -136,11 +154,19 @@ fn r36_4_recursive_at_command_stops_at_e169() {
         "oracle: recursion to 200 levels reports E169, got {:?}",
         f.host.statuses
     );
-    assert_eq!(f.text(), "foo\nbar\n", "oracle: recursion must not change the buffer");
+    assert_eq!(
+        f.text(),
+        "foo\nbar\n",
+        "oracle: recursion must not change the buffer"
+    );
     assert!(f.vim.is_idle(), "the recursion must converge completely");
     // the stack must unwind all the way (ex_depth reset); the engine cannot stay stuck in the error state
     f.feed(["x"]);
-    assert_eq!(f.text(), "oo\nbar\n", "normal mode works as usual after E169");
+    assert_eq!(
+        f.text(),
+        "oo\nbar\n",
+        "normal mode works as usual after E169"
+    );
 }
 
 // ---- R36-5: legitimate shallow nesting is unaffected by the gate -------------
@@ -153,14 +179,19 @@ fn r36_4_recursive_at_command_stops_at_e169() {
 #[test]
 fn r36_5_shallow_at_nesting_still_runs() {
     let mut f = Fixture::new("l1\nl2\nl3\n");
-    f.vim.registers.lock().unwrap().store_named_plain('b', "2".to_owned());
     f.vim
-        .registers.lock().unwrap()
+        .registers
+        .lock()
+        .unwrap()
+        .store_named_plain('b', "2".to_owned());
+    f.vim
+        .registers
+        .lock()
+        .unwrap()
         .store_named_plain('a', "@b\n3".to_owned());
     f.feed([":", "@", "a", "<CR>"]);
     assert!(
-        !f
-            .host
+        !f.host
             .statuses
             .iter()
             .any(|s| s.contains("E169: Command too recursive")),

@@ -82,7 +82,11 @@ fn dot_after_macro_with_insert_replays_insert() {
     f.feed(["@", "a"]);
     assert_eq!(f.text(), "XXab\n", "macro inserted X at cursor");
     f.feed(["."]);
-    assert_eq!(f.text(), "XXXab\n", "dot repeats the macro's insert session");
+    assert_eq!(
+        f.text(),
+        "XXXab\n",
+        "dot repeats the macro's insert session"
+    );
 }
 
 // ---- the "+ register roundtrip (T3) ---------------------------------------
@@ -128,7 +132,11 @@ fn clipboard_paste_falls_back_to_named_slot() {
     // the outside world
     f.host.clipboard = None;
     f.feed(["\"", "+", "p"]);
-    assert_eq!(f.text(), "abc\nabc\n", "named-slot mirror keeps the roundtrip");
+    assert_eq!(
+        f.text(),
+        "abc\nabc\n",
+        "named-slot mirror keeps the roundtrip"
+    );
 }
 
 // ---- the sentence objects is/as (T4) ---------------------------------------
@@ -141,7 +149,11 @@ fn inner_sentence_stops_at_terminator() {
     let f = edit("Aaa. Bbb.\n", 0, 0, &["d", "i", "s"]);
     assert_eq!(f.text(), " Bbb.\n", "T4a: trailing space stays with next");
     let f = edit("Aaa. Bbb. Ccc.\n", 0, 0, &["5", "l", "d", "i", "s"]);
-    assert_eq!(f.text(), "Aaa.  Ccc.\n", "middle sentence, both spaces kept");
+    assert_eq!(
+        f.text(),
+        "Aaa.  Ccc.\n",
+        "middle sentence, both spaces kept"
+    );
 }
 
 /// PROBE T4b: `das` = the sentence plus its trailing whitespace (mid-paragraph);
@@ -149,7 +161,11 @@ fn inner_sentence_stops_at_terminator() {
 #[test]
 fn outer_sentence_trailing_then_leading_fallback() {
     let f = edit("Aaa. Bbb. Ccc.\n", 0, 0, &["5", "l", "d", "a", "s"]);
-    assert_eq!(f.text(), "Aaa. Ccc.\n", "mid sentence takes its trailing ws");
+    assert_eq!(
+        f.text(),
+        "Aaa. Ccc.\n",
+        "mid sentence takes its trailing ws"
+    );
     let f = edit("Aaa. Bbb.\n", 0, 0, &["5", "l", "d", "a", "s"]);
     assert_eq!(f.text(), "Aaa.\n", "last sentence falls back to leading ws");
 }
@@ -164,11 +180,19 @@ fn outer_sentence_blank_line_is_boundary() {
     // is deleted (both the empty line and the newline survive; byte-for-byte equal
     // to the vim probe ['Aaa.', '', '|'])
     let f = edit("Aaa.\n\nBbb.\n", 2, 0, &["d", "a", "s"]);
-    assert_eq!(f.text(), "Aaa.\n\n\n", "sentence only; gap whitespace stays");
+    assert_eq!(
+        f.text(),
+        "Aaa.\n\n\n",
+        "sentence only; gap whitespace stays"
+    );
     // leading whitespace on the same line can be taken along (vim ['Aaa.', '',
     // 'Bbb.'])
     let f = edit("Aaa.\n\nBbb. Ccc.\n", 2, 9, &["d", "a", "s"]);
-    assert_eq!(f.text(), "Aaa.\n\nBbb.\n", "same-line leading space goes too");
+    assert_eq!(
+        f.text(),
+        "Aaa.\n\nBbb.\n",
+        "same-line leading space goes too"
+    );
 }
 
 /// PROBE T4d: `2das` deletes two sentences (each with its own trailing
@@ -211,7 +235,12 @@ fn inner_word_count_matches_vim_quirk() {
 fn visual_object_count_extends() {
     let f = edit("foo bar baz\n", 0, 0, &["v", "2", "a", "w", "y", "0", "P"]);
     assert_eq!(f.text(), "foo bar foo bar baz\n", "v2aw yanks two words");
-    let f = edit("f (1 + (2)) g\n", 0, 7, &["v", "2", "i", "(", "y", "0", "P"]);
+    let f = edit(
+        "f (1 + (2)) g\n",
+        0,
+        7,
+        &["v", "2", "i", "(", "y", "0", "P"],
+    );
     assert_eq!(f.text(), "1 + (2)f (1 + (2)) g\n", "v2i( climbs one level");
 }
 
@@ -304,7 +333,11 @@ fn shift_left_reexpresses_tabs() {
 fn shift_right_reexpresses_by_tabstop() {
     let mut f = shift_fixture("x\n", 0, 0, ":set noet sw=4 ts=8");
     f.feed([">", ">"]);
-    assert_eq!(f.text(), "    x\n", "noet right shift uses spaces when 0 tabs fit");
+    assert_eq!(
+        f.text(),
+        "    x\n",
+        "noet right shift uses spaces when 0 tabs fit"
+    );
     let mut f = shift_fixture("     x\n", 0, 0, ":set noet sw=4 ts=8");
     f.feed([">", ">"]);
     assert_eq!(f.text(), "\t x\n", "col 9 = one tab + one space");
@@ -354,7 +387,15 @@ fn ex_bare_plus_minus_offsets() {
     let f = edit("aaa\nbbb\nccc\n", 1, 0, &[":", "+", "-", "d", "<CR>"]);
     assert_eq!(f.text(), "aaa\nccc\n", ":+-d re-anchors at the cursor line");
     // a numeric overflow still reports E1247 (the round-15 behaviour is kept)
-    let f = edit("aaa\nbbb\n", 0, 0, &[":", "1", "+", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "d", "<CR>"]);
+    let f = edit(
+        "aaa\nbbb\n",
+        0,
+        0,
+        &[
+            ":", "1", "+", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9", "9",
+            "9", "9", "9", "9", "9", "9", "9", "d", "<CR>",
+        ],
+    );
     assert_eq!(f.text(), "aaa\nbbb\n", "huge offset still refused");
     assert!(f.host.statuses.iter().any(|s| s.contains("E1247")));
 }
@@ -371,15 +412,28 @@ fn ex_packed_count_for_delete() {
 /// the range.
 #[test]
 fn ex_substitute_trailing_count() {
-    let f = edit("aaa\naaa\naaa\n", 0, 0, &[":", "s", "/", "a", "/", "X", "/", " ", "3", "<CR>"]);
+    let f = edit(
+        "aaa\naaa\naaa\n",
+        0,
+        0,
+        &[":", "s", "/", "a", "/", "X", "/", " ", "3", "<CR>"],
+    );
     assert_eq!(f.text(), "Xaa\nXaa\nXaa\n", "count 3 from line 1");
-    let f = edit("aaa\naaa\naaa\n", 0, 0, &[
-        ":", "1", ",", "2", "s", "/", "a", "/", "X", "/", "2", "<CR>",
-    ]);
+    let f = edit(
+        "aaa\naaa\naaa\n",
+        0,
+        0,
+        &[
+            ":", "1", ",", "2", "s", "/", "a", "/", "X", "/", "2", "<CR>",
+        ],
+    );
     assert_eq!(f.text(), "aaa\nXaa\nXaa\n", ":1,2s count 2 = lines 2-3");
-    let f = edit("aaa\naaa\n", 0, 0, &[
-        ":", "s", "/", "a", "/", "X", "/", "g", "2", "<CR>",
-    ]);
+    let f = edit(
+        "aaa\naaa\n",
+        0,
+        0,
+        &[":", "s", "/", "a", "/", "X", "/", "g", "2", "<CR>"],
+    );
     assert_eq!(f.text(), "XXX\nXXX\n", "g flag + count combine");
 }
 
@@ -392,7 +446,11 @@ fn substitute_report_format_matches_vim() {
     let mut f = Fixture::new("aaa\n");
     f.feed([":", "s", "/", "a", "/", "X", "/", "<CR>"]);
     assert_eq!(f.text(), "Xaa\n");
-    assert_eq!(f.host.statuses, Vec::<String>::new(), "single sub is silent");
+    assert_eq!(
+        f.host.statuses,
+        Vec::<String>::new(),
+        "single sub is silent"
+    );
     // two replacements on one line (the g flag) <= the report threshold = silent
     // (oracle osr2)
     let mut f = Fixture::new("aa\n");
@@ -411,7 +469,15 @@ fn substitute_report_format_matches_vim() {
 /// implementation stopped at nohls).
 #[test]
 fn nohlsearch_prefix_abbreviations() {
-    for spelling in ["noh", "nohl", "nohls", "nohlse", "nohlsea", "nohlsear", "nohlsearc"] {
+    for spelling in [
+        "noh",
+        "nohl",
+        "nohls",
+        "nohlse",
+        "nohlsea",
+        "nohlsear",
+        "nohlsearc",
+    ] {
         let mut f = edit("foo\n", 0, 0, &["/", "o", "o", "<CR>"]);
         f.feed([":"]);
         for c in spelling.chars() {

@@ -15,9 +15,8 @@
 
 mod common;
 
-use common::{Fixture, xorshift, assert_addressable};
+use common::{assert_addressable, xorshift, Fixture};
 use vimcore::key::parse_key_sequence;
-
 
 const KEYS: &[&str] = &[
     // New this round: mark operator surface (fixed paths)
@@ -311,16 +310,11 @@ fn fuzz_round11_holds_invariants() {
 /// on the floor guards of both lists).
 #[test]
 fn change_and_jump_list_walks_stay_addressable() {
-    let buffers = [
-        "",
-        "a",
-        "中\n文\n",
-        "foo bar\nbaz 中文 qux\n\ntail",
-    ];
+    let buffers = ["", "a", "中\n文\n", "foo bar\nbaz 中文 qux\n\ntail"];
     let keys = [
-        "x", "dd", "yy", "p", "cc", "cw", "1", "o", "O", "g;", "g,", "<C-o>",
-        "<C-i>", "u", "<C-r>", ":s/x/y/", ":d", ":j", "j", "k", "ma", "'a",
-        "d'a", "y`a", "gv", "<Esc>", "i", "<BS>", "a", "3x", ".",
+        "x", "dd", "yy", "p", "cc", "cw", "1", "o", "O", "g;", "g,", "<C-o>", "<C-i>", "u",
+        "<C-r>", ":s/x/y/", ":d", ":j", "j", "k", "ma", "'a", "d'a", "y`a", "gv", "<Esc>", "i",
+        "<BS>", "a", "3x", ".",
     ];
     for seed in 0..8u64 {
         let mut state = 0xFEED_FACE ^ seed.wrapping_mul(0x9E37_79B9);

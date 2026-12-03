@@ -19,7 +19,9 @@ fn dot_does_not_repeat_substitute() {
         "aaa\naaa\naaa\n",
         0,
         0,
-        &[":", "1", ",", "1", "s", "/", "a", "/", "B", "/", "<CR>", "j", ".", "<CR>"],
+        &[
+            ":", "1", ",", "1", "s", "/", "a", "/", "B", "/", "<CR>", "j", ".", "<CR>",
+        ],
     );
     // `j` moves; on line 2 `.` has no normal change to replay (:s does not enter last_change)
     assert_eq!(f.text(), "Baa\naaa\naaa\n");
@@ -34,7 +36,11 @@ fn digit_register_macro_roundtrip() {
     let mut f = edit("abc\n", 0, 0, &["q", "1", "i"]);
     f.type_text("x");
     f.feed(["<Esc>", "q", "@", "1"]);
-    assert_eq!(f.text(), "xxabc\n", "recording executes x once (IME path), @1 replays it once more");
+    assert_eq!(
+        f.text(),
+        "xxabc\n",
+        "recording executes x once (IME path), @1 replays it once more"
+    );
 }
 
 /// Probe W3: `q/` invalid register rings the bell and does not start recording (same in
@@ -74,7 +80,11 @@ fn empty_search_enter_reuses_last_pattern() {
     assert_eq!(f.cursor(), 0, "n wraps to the first match");
     // empty / + CR: re-search the last pattern, direction follows the current prompt
     f.feed(["/", "<CR>"]);
-    assert_eq!(f.cursor(), 8, "the re-search goes forward from the current position");
+    assert_eq!(
+        f.cursor(),
+        8,
+        "the re-search goes forward from the current position"
+    );
 }
 
 // ---------------------------------------------------------------- visual and undo
@@ -139,7 +149,12 @@ fn percent_delete_leaves_single_empty_line() {
 /// order is l3/l1/l2.
 #[test]
 fn ex_delete_into_named_register() {
-    let f = edit("l1\nl2\nl3\n", 0, 0, &[":", "1", ",", "2", "d", " ", "a", "<CR>", "\"", "a", "p"]);
+    let f = edit(
+        "l1\nl2\nl3\n",
+        0,
+        0,
+        &[":", "1", ",", "2", "d", " ", "a", "<CR>", "\"", "a", "p"],
+    );
     assert_eq!(f.text(), "l3\nl1\nl2\n");
 }
 

@@ -11,7 +11,6 @@ use common::xorshift;
 
 use vimcore::key::parse_key_sequence;
 
-
 const KEYS: &[&str] = &[
     "h", "j", "k", "l", "w", "b", "e", "0", "$", "^", "g", "G", "d", "c", "y", "p", "P", "x", "X",
     "s", "S", "D", "C", "r", "a", "i", "o", "O", "v", "V", "<C-v>", "u", "<Esc>", "J", "gJ", ">",

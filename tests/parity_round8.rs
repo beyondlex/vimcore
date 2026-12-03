@@ -68,7 +68,11 @@ fn dot_ignores_failed_ex_commands() {
     f.feed([":", "f", "o", "o", "\n"]); // E492
     f.feed(["x"]);
     f.feed(["."]);
-    assert_eq!(f.buf.slice(0..f.buf.len()), "\n", "two x in a row empty the line");
+    assert_eq!(
+        f.buf.slice(0..f.buf.len()),
+        "\n",
+        "two x in a row empty the line"
+    );
 }
 
 /// After `:noh` (a query/clear-type command) `.` still replays the change itself.
@@ -103,11 +107,19 @@ fn block_visual_toggle_and_lowercase() {
     // first character of each row
     let mut f = Fixture::at("aBc\ndEf\n", 0, 0);
     f.feed(["<C-v>", "j", "~"]);
-    assert_eq!(f.buf.slice(0..f.buf.len()), "ABc\nDEf\n", "blockwise ~ covers only the block columns");
+    assert_eq!(
+        f.buf.slice(0..f.buf.len()),
+        "ABc\nDEf\n",
+        "blockwise ~ covers only the block columns"
+    );
 
     let mut f = Fixture::at("ABC\nDEF\n", 0, 1);
     f.feed(["<C-v>", "j", "u"]);
-    assert_eq!(f.buf.slice(0..f.buf.len()), "AbC\nDeF\n", "blockwise u lowercases only the block columns");
+    assert_eq!(
+        f.buf.slice(0..f.buf.len()),
+        "AbC\nDeF\n",
+        "blockwise u lowercases only the block columns"
+    );
 }
 
 /// Blockwise U on multibyte rows: block columns resolve by display column (CJK is 2 cells wide) and
@@ -181,9 +193,9 @@ fn block_session_rejects_backspace_line_join() {
     f.feed(["j"]); // cursor row = line 1 (the typing row; only a BS at the line start triggers a join)
     f.feed(["<C-v>", "j", "I"]);
     f.type_text("X"); // line1 = "Xcd", block.text = "X"
-    // <Left> + <Del> remove the typed X from the buffer: vim 9.1 evidence (block-insert probe) is
-    // that the session's copies vanish with the typed text and are not reproduced at exit -- round
-    // 8's expectation "X is still copied" contradicts vim, corrected here in this round (13) per the probe
+                      // <Left> + <Del> remove the typed X from the buffer: vim 9.1 evidence (block-insert probe) is
+                      // that the session's copies vanish with the typed text and are not reproduced at exit -- round
+                      // 8's expectation "X is still copied" contradicts vim, corrected here in this round (13) per the probe
     f.feed(["<Left>", "<Del>"]);
     assert_eq!(f.buf.slice(0..f.buf.len()), "ab\ncd\nef\n");
     // BS at the line start: the old behavior joined ab/cd and scrambled the copy offset; now refused
@@ -206,14 +218,22 @@ fn block_session_bs_only_deletes_typed_tail() {
     f.feed(["<C-v>", "j", "I"]);
     f.type_text("ab");
     f.feed(["<BS>", "escape"]);
-    assert_eq!(f.text(), "acd\naef\n", "the trailing BS deletes a typed char and shortens the copy in step");
+    assert_eq!(
+        f.text(),
+        "acd\naef\n",
+        "the trailing BS deletes a typed char and shortens the copy in step"
+    );
 
     // BS after Left: a no-op (no line content deleted), the copy stays "ab"
     let mut f2 = Fixture::new("cd\nef\n");
     f2.feed(["<C-v>", "j", "I"]);
     f2.type_text("ab");
     f2.feed(["<Left>", "<BS>", "escape"]);
-    assert_eq!(f2.text(), "abcd\nabef\n", "a mid-typing BS is a no-op and the copy keeps the full typed text");
+    assert_eq!(
+        f2.text(),
+        "abcd\nabef\n",
+        "a mid-typing BS is a no-op and the copy keeps the full typed text"
+    );
 }
 
 /// In a block session a <Del> that removes a newline would likewise join lines -- refused.
@@ -245,7 +265,11 @@ fn block_session_rejects_newline_in_typed_text() {
     let mut f = Fixture::new("ab\ncd\n");
     f.feed(["<C-v>", "j", "I"]);
     f.type_text("x\ny"); // contains a newline: refused wholesale
-    assert_eq!(f.buf.slice(0..f.buf.len()), "ab\ncd\n", "text containing \\n is refused");
+    assert_eq!(
+        f.buf.slice(0..f.buf.len()),
+        "ab\ncd\n",
+        "text containing \\n is refused"
+    );
     f.type_text("z"); // after the refusal, ordinary typing still takes effect
     f.feed(["escape"]);
     assert_eq!(
@@ -297,7 +321,11 @@ fn block_visual_O_moves_to_other_row_same_col() {
         1,
         "the cursor moves to the other column corner of the block"
     );
-    assert_eq!(f.buf.offset_to_line(anchor), 1, "the anchor's row is unchanged");
+    assert_eq!(
+        f.buf.offset_to_line(anchor),
+        1,
+        "the anchor's row is unchanged"
+    );
     assert_eq!(
         vimcore::buffer::display_column(&f.buf, anchor),
         2,
@@ -310,7 +338,11 @@ fn block_visual_O_moves_to_other_row_same_col() {
     f.feed(["O"]);
     let (anchor, cursor, _) = f.vim.visual_selection().unwrap();
     assert_eq!(f.buf.offset_to_line(cursor), 0);
-    assert_eq!(vimcore::buffer::display_column(&f.buf, cursor), 0, "O swaps corners on a single-row block");
+    assert_eq!(
+        vimcore::buffer::display_column(&f.buf, cursor),
+        0,
+        "O swaps corners on a single-row block"
+    );
     assert_eq!(vimcore::buffer::display_column(&f.buf, anchor), 1);
 }
 
@@ -321,7 +353,10 @@ fn block_visual_O_moves_to_other_row_same_col() {
 fn char_visual_O_mirrors_ends_like_o() {
     let mut f = Fixture::new("abcdef\n");
     f.feed(["v", "l", "l", "l", "O"]);
-    assert_eq!(f.host.bells, 0, "O in charwise visual does not ring the bell");
+    assert_eq!(
+        f.host.bells, 0,
+        "O in charwise visual does not ring the bell"
+    );
     let (anchor, cursor, _) = f.vim.visual_selection().unwrap();
     assert_eq!(cursor, 0, "the cursor mirrors to the opposite end");
     assert_eq!(anchor, 3);
@@ -355,5 +390,8 @@ fn marks_listing_shows_change_and_insert_specials() {
 fn bN_aliases_bprev() {
     let mut f = Fixture::new("text\n");
     f.feed([":", "b", "N", "\n"]);
-    assert_eq!(f.host.bells, 0, ":bN should hit bprev instead of ringing with E492");
+    assert_eq!(
+        f.host.bells, 0,
+        ":bN should hit bprev instead of ringing with E492"
+    );
 }

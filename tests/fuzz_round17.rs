@@ -21,10 +21,9 @@
 
 mod common;
 
-use common::{Fixture, xorshift, assert_addressable};
+use common::{assert_addressable, xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::state::Ctx;
-
 
 // 16 seeds x 60 rounds x 120 steps ~= 115k steps (same budget as round13-16)
 const SEEDS: u64 = 16;
@@ -33,41 +32,202 @@ const STEPS: usize = 120;
 
 const KEYS: &[&str] = &[
     // this round's fixed surface: macro record/replay/`.` three-way
-    "qa", "q", "qaxq", "qbxq", "@a", "@b", "@@", "@:", "2@a", ".", "2.", "J",
-    "qxq", "qq", "qazq", "d2aw",
+    "qa",
+    "q",
+    "qaxq",
+    "qbxq",
+    "@a",
+    "@b",
+    "@@",
+    "@:",
+    "2@a",
+    ".",
+    "2.",
+    "J",
+    "qxq",
+    "qq",
+    "qazq",
+    "d2aw",
     // this round's fixed surface: text-object count (repeat scan + inner-block climb)
-    "d2aw", "d3aw", "d2iw", "d3iw", "v2aw", "v3i(", "2ip", "c2aw", "y3aw",
-    "di(", "da(", "v2i\"", "v2a\"",
+    "d2aw",
+    "d3aw",
+    "d2iw",
+    "d3iw",
+    "v2aw",
+    "v3i(",
+    "2ip",
+    "c2aw",
+    "y3aw",
+    "di(",
+    "da(",
+    "v2i\"",
+    "v2a\"",
     // this round's fixed surface: sentence objects (new endpoint rules)
-    "dis", "das", "2das", "cis", "vis", "vas", "yis",
+    "dis",
+    "das",
+    "2das",
+    "cis",
+    "vis",
+    "vas",
+    "yis",
     // this round's fixed surface: shift column model
-    ">>", "<<", "2>>", "2<<", ">j", "<j", "Vj>", ":set noet ts=8 sw=4<CR>",
-    ":set et sw=4<CR>", ":set ts=4<CR>", ":set sw=8<CR>",
+    ">>",
+    "<<",
+    "2>>",
+    "2<<",
+    ">j",
+    "<j",
+    "Vj>",
+    ":set noet ts=8 sw=4<CR>",
+    ":set et sw=4<CR>",
+    ":set ts=4<CR>",
+    ":set sw=8<CR>",
     // this round's fixed surface: insert C-w whitespace run
-    "i", "a", "o", "<C-w>", "<C-u>",
+    "i",
+    "a",
+    "o",
+    "<C-w>",
+    "<C-u>",
     // this round's fixed surface: Ex bare offset + trailing count
-    ":+d<CR>", ":-d<CR>", ":5+d<CR>", ":.-d<CR>", ":+-d<CR>", ":d2<CR>",
-    ":y2<CR>", ":j2<CR>", ":s/a/X/ 3<CR>", ":s/a/X/2<CR>", ":1,2s/a/X/2<CR>",
-    ":1,2d 2<CR>", ":nohlse<CR>", ":+<CR>", ":-<CR>",
+    ":+d<CR>",
+    ":-d<CR>",
+    ":5+d<CR>",
+    ":.-d<CR>",
+    ":+-d<CR>",
+    ":d2<CR>",
+    ":y2<CR>",
+    ":j2<CR>",
+    ":s/a/X/ 3<CR>",
+    ":s/a/X/2<CR>",
+    ":1,2s/a/X/2<CR>",
+    ":1,2d 2<CR>",
+    ":nohlse<CR>",
+    ":+<CR>",
+    ":-<CR>",
     // this round's fixed surface: + register
-    "\"+yy", "\"+dd", "\"+p", "\"+P", "\"_dd", "\"+yiw",
+    "\"+yy",
+    "\"+dd",
+    "\"+p",
+    "\"+P",
+    "\"_dd",
+    "\"+yiw",
     // round16 key-table excerpt (existing pressure surface not lost)
-    "o", "O", "<CR>", "<BS>", "<Esc>", "cc", "S", "3o<Esc>", "2O<Esc>",
-    "x", "X", "D", "C", "s", "J", "gJ", "99J", ":sort u<CR>", "&",
-    ":1+99999999999999999999d<CR>", "}", "{", "d}", "d{", "ci\"", "ca\"",
-    "1%", "%", "\"_yy", "\"\"p", ".", "dd", "dw", "<C-h>", "i<C-h>",
-    "V'a", "v`a", "'a", "`a", "mA", "t2", ";", "\"ax", "\"ayy",
-    "<C-v>jlo", "VjO", "3:", "2/x<Esc>", ":1,2d 3x", ":y a3", ":%s/x//n",
-    ":setlocal ts=8", "gv", "gvd", "@", "p", "yy", ":5+2+1d", "2*", "yaw",
-    "d-", "d'a", "ma", ":%s/x/y/", ":%j", "<Left>", "<Right>", "/x<CR>",
-    "?中<CR>", ":set ts=8", ":set noic", ":marks", ":reg", "<Del>",
-    "<C-c>", "<Tab>", "h", "j", "k", "l", "w", "b", "e", "0", "$", "^",
-    "G", "d", "c", "y", "a", "i", "v", "V", "<C-v>", "u", "~", "f", "n",
-    "N", "*", "iw", "aw", "cw", "gg", "<C-a>", "<C-x>", "<C-o>", "<C-i>",
+    "o",
+    "O",
+    "<CR>",
+    "<BS>",
+    "<Esc>",
+    "cc",
+    "S",
+    "3o<Esc>",
+    "2O<Esc>",
+    "x",
+    "X",
+    "D",
+    "C",
+    "s",
+    "J",
+    "gJ",
+    "99J",
+    ":sort u<CR>",
+    "&",
+    ":1+99999999999999999999d<CR>",
+    "}",
+    "{",
+    "d}",
+    "d{",
+    "ci\"",
+    "ca\"",
+    "1%",
+    "%",
+    "\"_yy",
+    "\"\"p",
+    ".",
+    "dd",
+    "dw",
+    "<C-h>",
+    "i<C-h>",
+    "V'a",
+    "v`a",
+    "'a",
+    "`a",
+    "mA",
+    "t2",
+    ";",
+    "\"ax",
+    "\"ayy",
+    "<C-v>jlo",
+    "VjO",
+    "3:",
+    "2/x<Esc>",
+    ":1,2d 3x",
+    ":y a3",
+    ":%s/x//n",
+    ":setlocal ts=8",
+    "gv",
+    "gvd",
+    "@",
+    "p",
+    "yy",
+    ":5+2+1d",
+    "2*",
+    "yaw",
+    "d-",
+    "d'a",
+    "ma",
+    ":%s/x/y/",
+    ":%j",
+    "<Left>",
+    "<Right>",
+    "/x<CR>",
+    "?中<CR>",
+    ":set ts=8",
+    ":set noic",
+    ":marks",
+    ":reg",
+    "<Del>",
+    "<C-c>",
+    "<Tab>",
+    "h",
+    "j",
+    "k",
+    "l",
+    "w",
+    "b",
+    "e",
+    "0",
+    "$",
+    "^",
+    "G",
+    "d",
+    "c",
+    "y",
+    "a",
+    "i",
+    "v",
+    "V",
+    "<C-v>",
+    "u",
+    "~",
+    "f",
+    "n",
+    "N",
+    "*",
+    "iw",
+    "aw",
+    "cw",
+    "gg",
+    "<C-a>",
+    "<C-x>",
+    "<C-o>",
+    "<C-i>",
 ];
 
 fn check_invariants(f: &Fixture, text: &str, ctx: &str) {
-    assert!(!text.is_empty() || f.buf.line_count() == 1, "{ctx}: line count >= 1");
+    assert!(
+        !text.is_empty() || f.buf.line_count() == 1,
+        "{ctx}: line count >= 1"
+    );
     assert_addressable("cursor", f.vim.cursor_offset(), text, ctx);
     for (name, off) in f.vim.marks.items() {
         assert_addressable(&format!("mark {name}"), off, text, ctx);
@@ -130,12 +290,9 @@ fn fuzz_round17_holds_invariants() {
             f.vim.set_hlsearch_live_update(false);
             // half the seeds carry `nnoremap j gj` (round14 precedent)
             if seed % 2 == 0 {
-                f.vim.keymaps.map_str_noremap(
-                    vimcore::keymap::ModeClass::Normal,
-                    "j",
-                    "gj",
-                    true,
-                );
+                f.vim
+                    .keymaps
+                    .map_str_noremap(vimcore::keymap::ModeClass::Normal, "j", "gj", true);
             }
             // half the seeds pre-record macro a = x (the @a/@@ path is instantly reachable)
             if seed % 3 == 0 {
@@ -196,7 +353,11 @@ fn fuzz_round17_holds_invariants() {
                     };
                     let _ = f.vim.handle_key(&mut ctx, key);
                 }
-                check_invariants(&f, &f.text(), &format!("seed{seed} r{round} s{step} k{}", KEYS[idx]));
+                check_invariants(
+                    &f,
+                    &f.text(),
+                    &format!("seed{seed} r{round} s{step} k{}", KEYS[idx]),
+                );
             }
         }
     }

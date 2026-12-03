@@ -62,7 +62,12 @@ fn open_line_esc_strips_autoindent() {
 /// cursor leaves it (Esc strips only the current line).
 #[test]
 fn open_line_then_down_keeps_indent() {
-    let mut f = edit("    ind\nzz\n", 0, 0, &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "o"]);
+    let mut f = edit(
+        "    ind\nzz\n",
+        0,
+        0,
+        &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "o"],
+    );
     f.feed(["<Down>", "<Esc>"]);
     assert_eq!(f.text(), "    ind\n    \nzz\n", "S2");
 }
@@ -80,7 +85,12 @@ fn open_line_cr_esc_leaves_both_empty() {
 /// indent — typing clears did_ai.
 #[test]
 fn typed_then_deleted_keeps_indent() {
-    let mut f = edit("    ind\n", 0, 0, &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "o"]);
+    let mut f = edit(
+        "    ind\n",
+        0,
+        0,
+        &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "o"],
+    );
     f.type_text("foo");
     f.feed(["<BS>", "<BS>", "<BS>", "<Esc>"]);
     assert_eq!(f.text(), "    ind\n    \n", "S4");
@@ -89,7 +99,12 @@ fn typed_then_deleted_keeps_indent() {
 /// PROBE S5: `o<BS>` deletes the whole indent run in one stroke (not one char).
 #[test]
 fn backspace_on_untouched_indent_deletes_it_all() {
-    let mut f = edit("    ind\n", 0, 0, &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "o"]);
+    let mut f = edit(
+        "    ind\n",
+        0,
+        0,
+        &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "o"],
+    );
     f.feed(["<BS>", "<Esc>"]);
     assert_eq!(f.text(), "    ind\n\n", "S5");
 }
@@ -107,7 +122,12 @@ fn open_above_and_cc_strip_too() {
 /// Typed text keeps its indent as usual (R2: `3ofoo<Esc>` gives three copies all indented).
 #[test]
 fn typed_open_line_keeps_indent_and_replicates_it() {
-    let mut f = edit("    ind\n", 0, 0, &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "3", "o"]);
+    let mut f = edit(
+        "    ind\n",
+        0,
+        0,
+        &["<Esc>", ":", "s", "e", "t", " ", "a", "i", "<CR>", "3", "o"],
+    );
     f.type_text("foo");
     f.feed(["<Esc>"]);
     assert_eq!(f.text(), "    ind\n    foo\n    foo\n    foo\n", "R2");
@@ -122,7 +142,9 @@ fn noautoindent_open_line_unchanged() {
         "    ind\n",
         0,
         0,
-        &[":", "s", "e", "t", " ", "n", "o", "a", "i", "<CR>", "o", "<Esc>"],
+        &[
+            ":", "s", "e", "t", " ", "n", "o", "a", "i", "<CR>", "o", "<Esc>",
+        ],
     );
     assert_eq!(f.text(), "    ind\n\n");
 }
@@ -242,7 +264,7 @@ fn showcmd_shows_pending_char_arg_command() {
     f.feed(["f"]);
     assert_eq!(f.vim.showcmd(), "f");
     let mut f = Fixture::new("abc\n");
-    f.feed(["'", ]);
+    f.feed(["'"]);
     assert_eq!(f.vim.showcmd(), "'");
     let mut f = Fixture::new("abc\n");
     f.feed(["@"]);

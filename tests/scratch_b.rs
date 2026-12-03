@@ -12,7 +12,12 @@ fn show(label: &str, text: String, cur: usize, extra: String) {
 fn scratch_probe() {
     // P1: linewise put count from a noeol register
     let f = edit("abc", 0, 0, &["y", "y", "3", "p"]);
-    show("P1 yy3p noeol", f.text(), f.cursor(), format!("lines={:?}", f.text().split('\n').count()));
+    show(
+        "P1 yy3p noeol",
+        f.text(),
+        f.cursor(),
+        format!("lines={:?}", f.text().split('\n').count()),
+    );
 
     // P1c: 2P
     let f = edit("abc", 0, 0, &["y", "y", "2", "P"]);
@@ -29,11 +34,21 @@ fn scratch_probe() {
     // J on last line: bell?
     let mut f = edit("ab\n", 0, 0, &["j"]);
     f.feed(["J"]);
-    show("J last line", f.text(), f.cursor(), format!("bells={}", f.host.bells));
+    show(
+        "J last line",
+        f.text(),
+        f.cursor(),
+        format!("bells={}", f.host.bells),
+    );
 
     // gP linewise cursor: yank line 1, P above line 2, check cursor line
     let f = edit("l1\nl2\nl3\n", 1, 0, &["y", "y", "k", "g", "P"]);
-    show("gP linewise cursor", f.text(), f.cursor(), format!("line={}", f.line()));
+    show(
+        "gP linewise cursor",
+        f.text(),
+        f.cursor(),
+        format!("line={}", f.line()),
+    );
 
     // >> on whitespace-only line
     let f = edit("   \nab\n", 0, 0, &[">", ">"]);
@@ -41,11 +56,21 @@ fn scratch_probe() {
 
     // d$ on empty line: bell?
     let f = edit("\nab\n", 0, 0, &["d", "$"]);
-    show("d$ empty line", f.text(), f.cursor(), format!("bells={}", f.host.bells));
+    show(
+        "d$ empty line",
+        f.text(),
+        f.cursor(),
+        format!("bells={}", f.host.bells),
+    );
 
     // X with count beyond line start: bell?
     let f = edit("ab\n", 0, 1, &["5", "X"]);
-    show("5X col1", f.text(), f.cursor(), format!("bells={}", f.host.bells));
+    show(
+        "5X col1",
+        f.text(),
+        f.cursor(),
+        format!("bells={}", f.host.bells),
+    );
 
     // J on 3 lines with middle empty
     let f = edit("a\n\nb\nc\n", 0, 0, &["3", "J"]);
@@ -57,7 +82,12 @@ fn scratch_probe() {
 
     // 3r- crossing EOL: bell, no change
     let f = edit("ab\n", 0, 0, &["3", "r", "-"]);
-    show("3r- short line", f.text(), f.cursor(), format!("bells={}", f.host.bells));
+    show(
+        "3r- short line",
+        f.text(),
+        f.cursor(),
+        format!("bells={}", f.host.bells),
+    );
 
     // ~ count beyond EOL
     let f = edit("ab\n", 0, 0, &["5", "~"]);
@@ -70,9 +100,19 @@ fn scratch_probe() {
     show("cc empty buffer", f.text(), f.cursor(), String::new());
 
     // "1p .. "3p ring after 3 dd
-    let f = edit("l1\nl2\nl3\nl4\n", 0, 0, &["d", "d", "d", "d", "d", "d", "\"", "1", "p"]);
+    let f = edit(
+        "l1\nl2\nl3\nl4\n",
+        0,
+        0,
+        &["d", "d", "d", "d", "d", "d", "\"", "1", "p"],
+    );
     show("dd*3 \"1p", f.text(), f.cursor(), String::new());
-    let f = edit("l1\nl2\nl3\nl4\n", 0, 0, &["d", "d", "d", "d", "d", "d", "\"", "3", "p"]);
+    let f = edit(
+        "l1\nl2\nl3\nl4\n",
+        0,
+        0,
+        &["d", "d", "d", "d", "d", "d", "\"", "3", "p"],
+    );
     show("dd*3 \"3p", f.text(), f.cursor(), String::new());
 
     // gp charwise at line end
@@ -81,7 +121,12 @@ fn scratch_probe() {
 
     // gp linewise cursor: last pasted line
     let f = edit("l1\nl2\nl3\n", 0, 0, &["y", "y", "2", "g", "p"]);
-    show("yy 2gp linewise", f.text(), f.cursor(), format!("line={}", f.line()));
+    show(
+        "yy 2gp linewise",
+        f.text(),
+        f.cursor(),
+        format!("line={}", f.line()),
+    );
 
     // 2gp charwise count
     let f = edit("ab cd\n", 0, 0, &["y", "w", "3", "g", "p"]);
@@ -106,7 +151,12 @@ fn scratch_probe() {
 
     // << at col 0 with under-indent
     let f = edit("  ab\n", 0, 0, &["<", "<"]);
-    show("<< 2sp", f.text(), f.cursor(), format!("bells={}", f.host.bells));
+    show(
+        "<< 2sp",
+        f.text(),
+        f.cursor(),
+        format!("bells={}", f.host.bells),
+    );
 
     // p with linewise count on MIDDLE line (control)
     let f = edit("l1\nl2\nl3\n", 0, 0, &["j", "y", "y", "k", "3", "p"]);
@@ -114,18 +164,47 @@ fn scratch_probe() {
 
     // visual v y zero-width on empty buffer, then p
     let f = edit("", 0, 0, &["v", "y", "p"]);
-    show("v y p empty", f.text(), f.cursor(), format!("bells={}", f.host.bells));
+    show(
+        "v y p empty",
+        f.text(),
+        f.cursor(),
+        format!("bells={}", f.host.bells),
+    );
 
     // "ayy then "Ayy then "ap
-    let f = edit("l1\nl2\n", 0, 0, &["\"", "a", "y", "y", "j", "\"", "A", "y", "y", "\"", "a", "p"]);
+    let f = edit(
+        "l1\nl2\n",
+        0,
+        0,
+        &[
+            "\"", "a", "y", "y", "j", "\"", "A", "y", "y", "\"", "a", "p",
+        ],
+    );
     show("A-append", f.text(), f.cursor(), String::new());
 
     // "Add charwise to linewise register
-    let f = edit("l1\nl2\nl3\n", 0, 0, &["\"", "a", "y", "y", "j", "l", "\"", "A", "d", "l", "\"", "a", "p"]);
-    show("A-append charwise to linewise", f.text(), f.cursor(), String::new());
+    let f = edit(
+        "l1\nl2\nl3\n",
+        0,
+        0,
+        &[
+            "\"", "a", "y", "y", "j", "l", "\"", "A", "d", "l", "\"", "a", "p",
+        ],
+    );
+    show(
+        "A-append charwise to linewise",
+        f.text(),
+        f.cursor(),
+        String::new(),
+    );
 
     // "0 after yy then dd then "0p
-    let f = edit("l1\nl2\nl3\n", 0, 0, &["y", "y", "j", "d", "d", "\"", "0", "p"]);
+    let f = edit(
+        "l1\nl2\nl3\n",
+        0,
+        0,
+        &["y", "y", "j", "d", "d", "\"", "0", "p"],
+    );
     show("yy dd \"0p", f.text(), f.cursor(), String::new());
 
     // "- after charwise then dd: "- still charwise delete
@@ -142,7 +221,12 @@ fn scratch_probe() {
 
     // 4J short buffer
     let f = edit("a\nb\n", 0, 0, &["9", "J"]);
-    show("9J short", f.text(), f.cursor(), format!("bells={}", f.host.bells));
+    show(
+        "9J short",
+        f.text(),
+        f.cursor(),
+        format!("bells={}", f.host.bells),
+    );
 
     // D count register shape count=1: "-?
     let f = edit("abc\ndef\n", 0, 1, &["D", "\"", "-", "p"]);
@@ -158,7 +242,12 @@ fn scratch_probe() {
 
     // J bell count
     let f = edit("ab\n", 0, 0, &["3", "J"]);
-    show("3J last line", f.text(), f.cursor(), format!("bells={}", f.host.bells));
+    show(
+        "3J last line",
+        f.text(),
+        f.cursor(),
+        format!("bells={}", f.host.bells),
+    );
 
     // S on last line count clamp
     let mut f = edit("a\nb\n", 1, 0, &["9", "S"]);

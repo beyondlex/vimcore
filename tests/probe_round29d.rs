@@ -20,7 +20,11 @@ fn probe_dot_after_mapped_delete() {
     f.feed(["x"]);
     assert_eq!(f.text(), "a2\na3\n");
     f.feed(["."]);
-    assert_eq!(f.text(), "a3\n", "`.` replays x, re-expanded through the mapping to delete another line");
+    assert_eq!(
+        f.text(),
+        "a3\n",
+        "`.` replays x, re-expanded through the mapping to delete another line"
+    );
 }
 
 /// Probe BB: count repeat `2.` expands the mapped key once per repetition.
@@ -78,7 +82,11 @@ fn probe_named_key_mapping_in_macro() {
         .keymaps_mut()
         .map_str_noremap(ModeClass::Normal, "<F2>", "dd", true);
     f.feed(["q", "a", "<F2>", "q"]);
-    assert_eq!(f.vim.macro_len('a'), 1, "Named keys are also stored as raw keys");
+    assert_eq!(
+        f.vim.macro_len('a'),
+        1,
+        "Named keys are also stored as raw keys"
+    );
     assert_eq!(f.text(), "r2\nr3\n");
     f.feed(["@", "a"]);
     assert_eq!(f.text(), "r3\n");
@@ -92,7 +100,11 @@ fn probe_redo_register_unaffected_by_mappings() {
     f.feed(["d", "d"]);
     f.feed(["\"", "1", "P"]);
     f.feed(["."]);
-    assert_eq!(f.text(), "one\ntwo\nthree\n", "redo-register restores two lines in a row");
+    assert_eq!(
+        f.text(),
+        "one\ntwo\nthree\n",
+        "redo-register restores two lines in a row"
+    );
     let _ = &mut f;
 }
 
@@ -101,9 +113,15 @@ fn probe_redo_register_unaffected_by_mappings() {
 fn probe_nested_expansion_bounded() {
     let mut f = Fixture::at("xy\n", 0, 0);
     f.vim.keymaps_mut().map_str(ModeClass::Normal, "a", "b");
-    f.vim.keymaps_mut().map_str_noremap(ModeClass::Normal, "b", "x", true);
+    f.vim
+        .keymaps_mut()
+        .map_str_noremap(ModeClass::Normal, "b", "x", true);
     f.feed(["a"]); // a → b (remap) → x (noremap, literal delete)
-    assert_eq!(f.text(), "y\n", "nested expansion stops at the noremap layer");
+    assert_eq!(
+        f.text(),
+        "y\n",
+        "nested expansion stops at the noremap layer"
+    );
 }
 
 /// Probe BI: recording on the plain (unmapped) path is unchanged after the fix.

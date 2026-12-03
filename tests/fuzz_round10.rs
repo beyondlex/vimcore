@@ -23,9 +23,8 @@
 
 mod common;
 
-use common::{Fixture, xorshift, assert_addressable};
+use common::{assert_addressable, xorshift, Fixture};
 use vimcore::key::parse_key_sequence;
-
 
 const KEYS: &[&str] = &[
     // new this round: history browsing and search

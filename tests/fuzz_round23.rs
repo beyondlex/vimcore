@@ -30,19 +30,44 @@ fn feed_ex(f: &mut Fixture, line: &str) {
 /// The `:set` argument alphabet: legal/illegal numeric values, unknown names,
 /// queries, resets, negations, comments.
 const SET_ALPHABET: &[&str] = &[
-    "ts=4", "ts=", "ts=x", "ts=99999999999999999999999", "ts=-4", "sw=0", "tw=1000000",
-    "so=1", "foo", "foo=1", "number", "nonumber", "nu!", "ic?", "ts ?", "ts&", "ts&vim",
-    "?", "\"", "\" note", "ts=4 \" note", "scs", "noic",
+    "ts=4",
+    "ts=",
+    "ts=x",
+    "ts=99999999999999999999999",
+    "ts=-4",
+    "sw=0",
+    "tw=1000000",
+    "so=1",
+    "foo",
+    "foo=1",
+    "number",
+    "nonumber",
+    "nu!",
+    "ic?",
+    "ts ?",
+    "ts&",
+    "ts&vim",
+    "?",
+    "\"",
+    "\" note",
+    "ts=4 \" note",
+    "scs",
+    "noic",
 ];
 
 /// The `:sort` flag alphabet: legal (`!`/`i`/`u`/`n` and combinations) + valid in
 /// vim but rejected by the engine (x/o/b/f/l) + outright illegal + numeric.
 const SORT_FLAGS: &[&str] = &[
-    "", "!", "i", "u", "n", "iu", "in", "nu!", "!n", " z", "x", "o", "b", "f", "l", "z", "3",
-    "2x", "i!", "un", "nz", "!!", "ii",
+    "", "!", "i", "u", "n", "iu", "in", "nu!", "!n", " z", "x", "o", "b", "f", "l", "z", "3", "2x",
+    "i!", "un", "nz", "!!", "ii",
 ];
 
-const TARGETS: &[&str] = &["b\na\nc\n", "10 apples\n2 bananas\nno num\n-3 x\n", "中b\na阿\n", "one"];
+const TARGETS: &[&str] = &[
+    "b\na\nc\n",
+    "10 apples\n2 bananas\nno num\n-3 x\n",
+    "中b\na阿\n",
+    "one",
+];
 
 fn fuzz_set_surface() {
     for (ti, target) in TARGETS.iter().enumerate() {
@@ -94,7 +119,10 @@ fn fuzz_ex_set_and_sort_argument_surfaces_hold_invariants() {
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         self.0 >> 33
     }
     fn below(&mut self, n: usize) -> usize {
@@ -111,8 +139,22 @@ const KEY_POOL: &[&str] = &[
 ];
 
 const EX_POOL: &[&str] = &[
-    "s/o/X/g", "%s/^/·/", "sort", "sort n", "sort iu", "sort z", "set ts=8", "set ts=",
-    "set foo", "2,3d", "1,2y a", "3j", "j!", "noh", "1,3sort 3", "d 3x",
+    "s/o/X/g",
+    "%s/^/·/",
+    "sort",
+    "sort n",
+    "sort iu",
+    "sort z",
+    "set ts=8",
+    "set ts=",
+    "set foo",
+    "2,3d",
+    "1,2y a",
+    "3j",
+    "j!",
+    "noh",
+    "1,3sort 3",
+    "d 3x",
 ];
 
 fn ime_commit(f: &mut Fixture) {
@@ -137,12 +179,9 @@ fn fuzz_host_events_interleaved_with_keys_hold_invariants() {
     let mut rng = Rng(0x005E_ED23);
     for round in 0..300 {
         let mut f = Fixture::new("foo bar\n中a文\nbaz qux\n");
-        f.vim.keymaps_mut().map_str_noremap(
-            vimcore::keymap::ModeClass::Normal,
-            "Z",
-            "xj",
-            true,
-        );
+        f.vim
+            .keymaps_mut()
+            .map_str_noremap(vimcore::keymap::ModeClass::Normal, "Z", "xj", true);
         let context = format!("round#{round}");
         for step in 0..120 {
             match rng.below(12) {
@@ -211,7 +250,11 @@ fn multi_commit_session_undoes_as_one() {
     f.feed(["<Esc>"]);
     let after_session = f.text();
     f.feed(["u"]);
-    assert_eq!(f.text(), "base", "the whole session (all commits included) undoes with one u");
+    assert_eq!(
+        f.text(),
+        "base",
+        "the whole session (all commits included) undoes with one u"
+    );
     let _ = after_session;
     // redo walks back to the session's final state
     f.feed(["<C-r>"]);

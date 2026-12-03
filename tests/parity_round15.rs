@@ -80,10 +80,7 @@ fn overflowing_address_offset_reports_e1247() {
         feed_expanded(&mut f, &[line, "<CR>"]);
         assert_eq!(f.text(), "one\ntwo\nthree\n", "{line} must not act");
         assert!(
-            f.host
-                .statuses
-                .iter()
-                .any(|s| s.starts_with("E1247")),
+            f.host.statuses.iter().any(|s| s.starts_with("E1247")),
             "{line} must report E1247, got {:?}",
             f.host.statuses.last()
         );
@@ -180,7 +177,12 @@ fn typed_one_percent_is_file_position() {
 /// touched); the old fall-through unconditionally retargeted last.
 #[test]
 fn blackhole_yank_leaves_unnamed_untouched() {
-    let f = edit("aaa\nbbb\nccc\n", 0, 0, &["\"", "_", "y", "y", "G", "$", "p"]);
+    let f = edit(
+        "aaa\nbbb\nccc\n",
+        0,
+        0,
+        &["\"", "_", "y", "y", "G", "$", "p"],
+    );
     assert_eq!(f.text(), "aaa\nbbb\nccc\n");
 }
 
@@ -261,16 +263,35 @@ fn visual_mark_jump_extends_selection() {
 #[test]
 fn huge_counts_stop_at_fixed_points() {
     let start = std::time::Instant::now();
-    let f = edit("foo\n", 0, 2, &["9", "9", "9", "9", "9", "9", "9", "9", "9", "e"]);
-    let f2 = edit("foo bar\n", 0, 0, &["9", "9", "9", "9", "9", "9", "9", "9", "9", "}"]);
-    let f3 = edit("foo\n", 0, 0, &["9", "9", "9", "9", "9", "9", "9", "9", "9", "b"]);
+    let f = edit(
+        "foo\n",
+        0,
+        2,
+        &["9", "9", "9", "9", "9", "9", "9", "9", "9", "e"],
+    );
+    let f2 = edit(
+        "foo bar\n",
+        0,
+        0,
+        &["9", "9", "9", "9", "9", "9", "9", "9", "9", "}"],
+    );
+    let f3 = edit(
+        "foo\n",
+        0,
+        0,
+        &["9", "9", "9", "9", "9", "9", "9", "9", "9", "b"],
+    );
     assert!(
         start.elapsed().as_millis() < 500,
         "fixed-point counts must not spin (took {:?})",
         start.elapsed()
     );
     assert_eq!(f.vim.cursor_offset(), 2);
-    assert_eq!(f2.vim.cursor_offset(), 6, "brace lands on the last char (cursor clamp)");
+    assert_eq!(
+        f2.vim.cursor_offset(),
+        6,
+        "brace lands on the last char (cursor clamp)"
+    );
     assert_eq!(f3.vim.cursor_offset(), 0);
 }
 
@@ -291,5 +312,8 @@ fn block_register_trailing_empty_row_survives_put() {
     // line count only grows: a 2-row block puts 2 rows
     let text = f.text();
     let line_count = text.lines().count();
-    assert!(line_count >= 4, "block put must keep both rows, got {text:?}");
+    assert!(
+        line_count >= 4,
+        "block put must keep both rows, got {text:?}"
+    );
 }

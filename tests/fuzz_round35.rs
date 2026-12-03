@@ -17,10 +17,9 @@
 
 mod common;
 
-use common::{Fixture, xorshift};
+use common::{xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::state::Ctx;
-
 
 const SEEDS: u64 = 48;
 const ROUNDS: usize = 48;
@@ -30,55 +29,266 @@ const STEPS: usize = 90;
 /// marks, the z/g families, search, insert control keys.
 const KEYS: &[&str] = &[
     // Operators and counts
-    "d", "c", "y", ">", "<", "=", "~", "gu", "gU", "g??", "2", "3", "7", "0",
+    "d",
+    "c",
+    "y",
+    ">",
+    "<",
+    "=",
+    "~",
+    "gu",
+    "gU",
+    "g??",
+    "2",
+    "3",
+    "7",
+    "0",
     // motion
-    "w", "e", "b", "ge", "j", "k", "h", "l", "0", "^", "$", "g_", "gg", "G",
-    "|", "f", "t", "F", "T", ";", ",", "%", "n", "N", "*", "#", "gd", "gD",
-    "go", "gm", "gj", "gk", "gn", "gN",
+    "w",
+    "e",
+    "b",
+    "ge",
+    "j",
+    "k",
+    "h",
+    "l",
+    "0",
+    "^",
+    "$",
+    "g_",
+    "gg",
+    "G",
+    "|",
+    "f",
+    "t",
+    "F",
+    "T",
+    ";",
+    ",",
+    "%",
+    "n",
+    "N",
+    "*",
+    "#",
+    "gd",
+    "gD",
+    "go",
+    "gm",
+    "gj",
+    "gk",
+    "gn",
+    "gN",
     // Text objects (randomly hit after an operator)
-    "iw", "aw", "i\"", "a\"", "i'", "a'", "i(", "a(", "i)", "a)", "i{",
-    "a{", "i[", "a[", "ip", "ap", "is", "as", "it", "at",
+    "iw",
+    "aw",
+    "i\"",
+    "a\"",
+    "i'",
+    "a'",
+    "i(",
+    "a(",
+    "i)",
+    "a)",
+    "i{",
+    "a{",
+    "i[",
+    "a[",
+    "ip",
+    "ap",
+    "is",
+    "as",
+    "it",
+    "at",
     // Line operations
-    "x", "X", "s", "S", "D", "C", "J", "gJ", "dd", "yy", "cc", "yy", "p",
-    "P", "gp", "gP", "o", "O", "r", "u", "<C-r>", ".",
+    "x",
+    "X",
+    "s",
+    "S",
+    "D",
+    "C",
+    "J",
+    "gJ",
+    "dd",
+    "yy",
+    "cc",
+    "yy",
+    "p",
+    "P",
+    "gp",
+    "gP",
+    "o",
+    "O",
+    "r",
+    "u",
+    "<C-r>",
+    ".",
     // Marks and jumps
-    "ma", "mb", "mA", "'a", "'b", "`a", "`<", "'>", "'[", "']", "'{", "'}",
-    "'^", "'.", "'0", "g;", "g,",
+    "ma",
+    "mb",
+    "mA",
+    "'a",
+    "'b",
+    "`a",
+    "`<",
+    "'>",
+    "'[",
+    "']",
+    "'{",
+    "'}",
+    "'^",
+    "'.",
+    "'0",
+    "g;",
+    "g,",
     // z family (screen-relative semantics; all should be harmless on a single buffer)
-    "z<CR>", "z.", "z-", "zt", "zz", "zb",
+    "z<CR>",
+    "z.",
+    "z-",
+    "zt",
+    "zz",
+    "zb",
     // Visual
-    "v", "V", "<C-v>", "o", "O", "gv", "iw", "<Esc>",
+    "v",
+    "V",
+    "<C-v>",
+    "o",
+    "O",
+    "gv",
+    "iw",
+    "<Esc>",
     // Register prefixes
-    "\"ayy", "\"add", "\"ap", "\"aP", "\"+y", "\"+p", "\"0p", "\"-p",
-    "\"_d", "\"2p", "\"Ay",
+    "\"ayy",
+    "\"add",
+    "\"ap",
+    "\"aP",
+    "\"+y",
+    "\"+p",
+    "\"0p",
+    "\"-p",
+    "\"_d",
+    "\"2p",
+    "\"Ay",
     // Search and substitute prompts
-    "/", "?", ":s/a/b/<CR>", ":s//x/<CR>", ":&<CR>", ":~<CR>",
+    "/",
+    "?",
+    ":s/a/b/<CR>",
+    ":s//x/<CR>",
+    ":&<CR>",
+    ":~<CR>",
     // Insert sessions
-    "i", "a", "A", "I", "R", "<Esc>", "<BS>", "<Del>", "<Tab>", "<CR>",
-    "<C-w>", "<C-u>", "<C-t>", "<C-d>", "<C-y>", "<C-e>", "<C-r>a",
-    "<C-o>", "<C-v>x41",
+    "i",
+    "a",
+    "A",
+    "I",
+    "R",
+    "<Esc>",
+    "<BS>",
+    "<Del>",
+    "<Tab>",
+    "<CR>",
+    "<C-w>",
+    "<C-u>",
+    "<C-t>",
+    "<C-d>",
+    "<C-y>",
+    "<C-e>",
+    "<C-r>a",
+    "<C-o>",
+    "<C-v>x41",
     // Ex: full commands (high-value complete sentences beyond the generator)
-    ":1,3d<CR>", ":3,1d<CR>", ":$-1,$m0<CR>", ":1t$<CR>", ":2,4y<CR>",
-    ":g/\\v</d<CR>", ":v/./d<CR>", ":%s/a/b/g<CR>", ":1,2j 3<CR>",
-    ":sort i<CR>", ":retab 2<CR>", ":ce 20<CR>", ":ri 4<CR>", ":le<CR>",
-    ":delm a b<CR>", ":'a,'bd<CR>", ":.,+2s/./-&/g<CR>", ":5<CR>",
+    ":1,3d<CR>",
+    ":3,1d<CR>",
+    ":$-1,$m0<CR>",
+    ":1t$<CR>",
+    ":2,4y<CR>",
+    ":g/\\v</d<CR>",
+    ":v/./d<CR>",
+    ":%s/a/b/g<CR>",
+    ":1,2j 3<CR>",
+    ":sort i<CR>",
+    ":retab 2<CR>",
+    ":ce 20<CR>",
+    ":ri 4<CR>",
+    ":le<CR>",
+    ":delm a b<CR>",
+    ":'a,'bd<CR>",
+    ":.,+2s/./-&/g<CR>",
+    ":5<CR>",
     ":normal <CR>",
 ];
 
 /// Address part of the Ex-line generator.
 const EX_HEADS: &[&str] = &[
-    "", "%", ".", "$", "1", "2", "3", "0", "5", ".,+2", ".,-1", "1,3", "3,1",
-    "'a,'b", "'<,'>", "/ab/", "?ab?", "/ab/,/cd/", "+1", "-1", "$-1", ".,$",
-    ".,+99", "'{,'}",
+    "",
+    "%",
+    ".",
+    "$",
+    "1",
+    "2",
+    "3",
+    "0",
+    "5",
+    ".,+2",
+    ".,-1",
+    "1,3",
+    "3,1",
+    "'a,'b",
+    "'<,'>",
+    "/ab/",
+    "?ab?",
+    "/ab/,/cd/",
+    "+1",
+    "-1",
+    "$-1",
+    ".,$",
+    ".,+99",
+    "'{,'}",
 ];
 
 /// Command part of the Ex-line generator.
 const EX_CMDS: &[&str] = &[
-    "d", "d 2", "y", "y 3", "t.", "t$", "m$", "m0", "m.", "j", "j 2", "co 2",
-    "s/a/b/", "s/a/b/g", "s//b/", "s/a/", "s/[0-9]/#/g", "ce", "ce 4", "ri",
-    "le", "retab", "retab 3", "retab!", "sort", "sort!", "nu", "#", "=",
-    "delm a", "marks", "marks ab", "g/a/d", "g!/a/d", "v/a/d",
-    "g/a/s/a/b/g", "&", "&&", "~", "p", "1", "+3",
+    "d",
+    "d 2",
+    "y",
+    "y 3",
+    "t.",
+    "t$",
+    "m$",
+    "m0",
+    "m.",
+    "j",
+    "j 2",
+    "co 2",
+    "s/a/b/",
+    "s/a/b/g",
+    "s//b/",
+    "s/a/",
+    "s/[0-9]/#/g",
+    "ce",
+    "ce 4",
+    "ri",
+    "le",
+    "retab",
+    "retab 3",
+    "retab!",
+    "sort",
+    "sort!",
+    "nu",
+    "#",
+    "=",
+    "delm a",
+    "marks",
+    "marks ab",
+    "g/a/d",
+    "g!/a/d",
+    "v/a/d",
+    "g/a/s/a/b/g",
+    "&",
+    "&&",
+    "~",
+    "p",
+    "1",
+    "+3",
 ];
 
 const BUFFERS: &[&str] = &[
@@ -125,16 +335,26 @@ fn invariants_hold(f: &Fixture) -> Result<(), String> {
     }
     let cur = f.vim.cursor.offset;
     if cur > len || !text.is_char_boundary(cur) {
-        return Err(format!("cursor {cur} unaddressable (len={len}) in {text:?}"));
+        return Err(format!(
+            "cursor {cur} unaddressable (len={len}) in {text:?}"
+        ));
     }
     for (name, off) in f.vim.marks.items() {
         let o = off.min(len);
-        let o = (0..=o).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+        let o = (0..=o)
+            .rev()
+            .find(|i| text.is_char_boundary(*i))
+            .unwrap_or(0);
         if buf.offset_to_line(o) >= buf.line_count() {
             return Err(format!("mark {name} at {o} past last line (len={len})"));
         }
     }
-    for hl in f.host.highlights.iter().chain(f.host.current_highlight.iter()) {
+    for hl in f
+        .host
+        .highlights
+        .iter()
+        .chain(f.host.current_highlight.iter())
+    {
         if hl.end > len || !text.is_char_boundary(hl.start) || !text.is_char_boundary(hl.end) {
             return Err(format!(
                 "highlight {hl:?} unaddressable (len={len}) in {text:?}"
@@ -226,9 +446,7 @@ fn fuzz_round35_ex_assembly_and_weird_buffers_hold_invariants() {
                             .cloned()
                             .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
                             .unwrap_or_else(|| "opaque panic".to_owned());
-                        panic!(
-                            "PANIC seed={seed} round={round} key={k}: {msg}\ntrace: {trace:?}"
-                        );
+                        panic!("PANIC seed={seed} round={round} key={k}: {msg}\ntrace: {trace:?}");
                     }
                 }
                 if let Err(e) = invariants_hold(&f) {

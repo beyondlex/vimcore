@@ -17,10 +17,9 @@
 
 mod common;
 
-use common::{Fixture, xorshift, assert_addressable};
+use common::{assert_addressable, xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::state::Ctx;
-
 
 // 16 seeds × 60 rounds × 120 steps ≈ 115k steps (same budget as round13-15)
 const SEEDS: u64 = 16;
@@ -29,33 +28,168 @@ const STEPS: usize = 120;
 
 const KEYS: &[&str] = &[
     // This round's fix surface: the autoindent empty-line lifecycle
-    "o", "O", "<CR>", "<BS>", "<Esc>", "cc", "S", "cc<Esc>", "o<CR>", "o<BS>",
+    "o",
+    "O",
+    "<CR>",
+    "<BS>",
+    "<Esc>",
+    "cc",
+    "S",
+    "cc<Esc>",
+    "o<CR>",
+    "o<BS>",
     // This round's fix surface: empty-text counted repeats + counted repeats with text
-    "3o", "2O", "5o", "3i", "3A", "3R", "2Rab", "3o<Esc>", "2O<Esc>",
+    "3o",
+    "2O",
+    "5o",
+    "3i",
+    "3A",
+    "3R",
+    "2Rab",
+    "3o<Esc>",
+    "2O<Esc>",
     // This round's fix surface: the failed delete/join family
-    "x", "X", "D", "C", "s", "J", "2J", "3J", "gJ", "99J",
+    "x",
+    "X",
+    "D",
+    "C",
+    "s",
+    "J",
+    "2J",
+    "3J",
+    "gJ",
+    "99J",
     // This round's fix surface: the :sort decorated-sort path (the semantic invariants are
     // pinned by parity)
-    ":sort u<CR>", ":%sort i<CR>", ":2,4sort! <CR>",
+    ":sort u<CR>",
+    ":%sort i<CR>",
+    ":2,4sort! <CR>",
     // Excerpt of the round15 key table (keeping the existing pressure surface)
-    ":s/a/b\\/c/<CR>", "&", ":1+99999999999999999999d<CR>", "}", "{", "d}",
-    "d{", "2}", "ci\"", "ca\"", "1%", "2%", "50%", "%", "d2%", "\"_yy",
-    "\"\"p", "3Rab", "\"1P", ".", "2.", "dd", "dw", "<C-h>", "i<C-h>",
-    "R<C-h>", "V'a", "v`a", "'a", "`a", "mA", "t2", "2t3", ";", "dtx",
-    "\"ax", "\"ayy", "<C-v>jlo", "<C-v>jlO", "VjO", "3:", "3:<CR>",
-    "2/x<Esc>", "3/foo<CR>", ":1,2d 3x", ":y a3", ":%s/x//n", ":s/a\\/b/x/",
-    ":setlocal ts=8", ":bne", "gv", "gvd", "@a", "@:", "p", "yy", ":5+2+1d",
-    ":3,4s", "2*", "yaw", "d-", "d'a", "ma", ":%s/x/y/", ":%j", "<Left>",
-    "<Right>", "/x<CR>", "?中<CR>", ":set ts=8", ":set noic", ":set scs",
-    ":setlocal ts?", ":brew", ">>", "guw", "<C-r>", "yiw", ":'<,'>d", "h",
-    "j", "k", "l", "w", "b", "e", "0", "$", "^", "G", "d", "c", "y", "a",
-    "i", "v", "V", "<C-v>", "u", "gJ", "~", "f", "n", "N", "*", "iw", "aw",
-    "cw", "gg", "<C-a>", "<C-x>", "<C-o>", "<C-i>", ":marks", ":reg",
-    "<Del>", "<C-c>", "<Tab>",
+    ":s/a/b\\/c/<CR>",
+    "&",
+    ":1+99999999999999999999d<CR>",
+    "}",
+    "{",
+    "d}",
+    "d{",
+    "2}",
+    "ci\"",
+    "ca\"",
+    "1%",
+    "2%",
+    "50%",
+    "%",
+    "d2%",
+    "\"_yy",
+    "\"\"p",
+    "3Rab",
+    "\"1P",
+    ".",
+    "2.",
+    "dd",
+    "dw",
+    "<C-h>",
+    "i<C-h>",
+    "R<C-h>",
+    "V'a",
+    "v`a",
+    "'a",
+    "`a",
+    "mA",
+    "t2",
+    "2t3",
+    ";",
+    "dtx",
+    "\"ax",
+    "\"ayy",
+    "<C-v>jlo",
+    "<C-v>jlO",
+    "VjO",
+    "3:",
+    "3:<CR>",
+    "2/x<Esc>",
+    "3/foo<CR>",
+    ":1,2d 3x",
+    ":y a3",
+    ":%s/x//n",
+    ":s/a\\/b/x/",
+    ":setlocal ts=8",
+    ":bne",
+    "gv",
+    "gvd",
+    "@a",
+    "@:",
+    "p",
+    "yy",
+    ":5+2+1d",
+    ":3,4s",
+    "2*",
+    "yaw",
+    "d-",
+    "d'a",
+    "ma",
+    ":%s/x/y/",
+    ":%j",
+    "<Left>",
+    "<Right>",
+    "/x<CR>",
+    "?中<CR>",
+    ":set ts=8",
+    ":set noic",
+    ":set scs",
+    ":setlocal ts?",
+    ":brew",
+    ">>",
+    "guw",
+    "<C-r>",
+    "yiw",
+    ":'<,'>d",
+    "h",
+    "j",
+    "k",
+    "l",
+    "w",
+    "b",
+    "e",
+    "0",
+    "$",
+    "^",
+    "G",
+    "d",
+    "c",
+    "y",
+    "a",
+    "i",
+    "v",
+    "V",
+    "<C-v>",
+    "u",
+    "gJ",
+    "~",
+    "f",
+    "n",
+    "N",
+    "*",
+    "iw",
+    "aw",
+    "cw",
+    "gg",
+    "<C-a>",
+    "<C-x>",
+    "<C-o>",
+    "<C-i>",
+    ":marks",
+    ":reg",
+    "<Del>",
+    "<C-c>",
+    "<Tab>",
 ];
 
 fn check_invariants(f: &Fixture, text: &str, ctx: &str) {
-    assert!(!text.is_empty() || f.buf.line_count() == 1, "{ctx}: line count >= 1");
+    assert!(
+        !text.is_empty() || f.buf.line_count() == 1,
+        "{ctx}: line count >= 1"
+    );
     assert_addressable("cursor", f.vim.cursor_offset(), text, ctx);
     for (name, off) in f.vim.marks.items() {
         assert_addressable(&format!("mark {name}"), off, text, ctx);
@@ -120,12 +254,9 @@ fn fuzz_round16_holds_invariants() {
             f.vim.set_hlsearch_live_update(false);
             // Half of the seeds carry `nnoremap j gj` (the round14 precedent)
             if seed % 2 == 0 {
-                f.vim.keymaps.map_str_noremap(
-                    vimcore::keymap::ModeClass::Normal,
-                    "j",
-                    "gj",
-                    true,
-                );
+                f.vim
+                    .keymaps
+                    .map_str_noremap(vimcore::keymap::ModeClass::Normal, "j", "gj", true);
             }
             let cur = (xorshift(&mut state) as usize) % (f.text().len() + 1);
             f.vim.set_cursor_offset(&f.buf, cur);
@@ -178,7 +309,11 @@ fn fuzz_round16_holds_invariants() {
                     };
                     let _ = f.vim.handle_key(&mut ctx, key);
                 }
-                check_invariants(&f, &f.text(), &format!("seed{seed} r{round} s{step} k{}", KEYS[idx]));
+                check_invariants(
+                    &f,
+                    &f.text(),
+                    &format!("seed{seed} r{round} s{step} k{}", KEYS[idx]),
+                );
             }
         }
     }

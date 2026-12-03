@@ -15,11 +15,10 @@
 
 mod common;
 
-use common::{Fixture, xorshift, assert_addressable};
-use vimcore::state::Ctx;
+use common::{assert_addressable, xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::key::parse_key_sequence;
-
+use vimcore::state::Ctx;
 
 const DRAG_EVENTS: bool = true;
 // 16 seeds × 60 rounds × 120 steps ≈ 115k steps: enough key-table rotation, while keeping
@@ -296,7 +295,10 @@ fn fuzz_round13_holds_invariants() {
                 }
                 let refreshed = step % 16 == 0;
                 if refreshed {
-                    let mut hl = Ctx { buf: &mut f.buf, host: &mut f.host };
+                    let mut hl = Ctx {
+                        buf: &mut f.buf,
+                        host: &mut f.host,
+                    };
                     f.vim.refresh_highlights(&mut hl);
                 }
                 let ctx = format!("seed {seed} round {round} step {step} key {k}");

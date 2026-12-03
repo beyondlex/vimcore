@@ -31,14 +31,22 @@ fn open_search_address_consumes_the_rest_of_the_line() {
         Some("E486: Pattern not found: ,3d"),
         "vim 9.1: everything to the end of the line is the pattern after an unterminated ?"
     );
-    assert_eq!(f.text(), "aaa\nbbb\nccc\n", "the command was never parsed, the buffer is untouched");
+    assert_eq!(
+        f.text(),
+        "aaa\nbbb\nccc\n",
+        "the command was never parsed, the buffer is untouched"
+    );
     assert_eq!(f.vim.cursor_offset(), 0, "the cursor stays put");
 
     // `:/ba` hits: lands on the first non-blank of the matching line; a following `n` reuses the
     // pattern
     let mut f = Fixture::at("aaa\nbar fizz\nccc\n", 0, 0);
     ex(&mut f, "/ba");
-    assert_eq!(f.vim.cursor_offset(), 4, "lands at the start of the bar line (offset 4)");
+    assert_eq!(
+        f.vim.cursor_offset(),
+        4,
+        "lands at the start of the bar line (offset 4)"
+    );
     assert!(f.host.statuses.is_empty(), "a hit reports no message");
     f.feed(["n"]);
     assert!(
@@ -81,7 +89,11 @@ fn undo_at_oldest_change_is_silent() {
         .statuses
         .iter()
         .any(|s| s.contains("E") && !s.contains("E492"));
-    assert!(!noisy, "vim 9.1: :undo at the bottom emits no message ({:?})", f.host.statuses);
+    assert!(
+        !noisy,
+        "vim 9.1: :undo at the bottom emits no message ({:?})",
+        f.host.statuses
+    );
 }
 
 #[test]
@@ -117,7 +129,11 @@ fn redo_unsets_marks_undo_restores_again() {
     assert_eq!(f.text(), "  foo\nbar\nbaz\n");
     // After u the cursor is at the undo hint position (line start); the mark itself is restored to
     // the last char of the line
-    assert_eq!(f.vim.marks.resolve('a', &f.buf), Some(4), "E4: mark restored");
+    assert_eq!(
+        f.vim.marks.resolve('a', &f.buf),
+        Some(4),
+        "E4: mark restored"
+    );
     f.feed(["<C-r>"]); // C-r
     assert_eq!(f.text(), "bar\nbaz\n", "redo deletes again");
     f.feed(["`", "a"]);
@@ -127,5 +143,9 @@ fn redo_unsets_marks_undo_restores_again() {
     );
     f.feed(["u"]);
     f.feed(["`", "a"]);
-    assert_eq!(f.cursor(), 4, "undoing again restores it (oracle 1,3 = the last char of the line)");
+    assert_eq!(
+        f.cursor(),
+        4,
+        "undoing again restores it (oracle 1,3 = the last char of the line)"
+    );
 }

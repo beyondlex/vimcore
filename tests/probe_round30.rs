@@ -61,7 +61,11 @@ fn r_mode_immediate_escape_is_noop() {
     let mut f = edit("ab\ncd\n", 0, 0, &["R", "<Esc>"]);
     assert_eq!(f.text(), "ab\ncd\n");
     f.feed(["u"]);
-    assert_eq!(f.text(), "ab\ncd\n", "an empty R session should not leave an undoable group either");
+    assert_eq!(
+        f.text(),
+        "ab\ncd\n",
+        "an empty R session should not leave an undoable group either"
+    );
 }
 
 /// Probe F: `<C-w>` (delete word) inside a replace session -- vim 9.1
@@ -92,8 +96,17 @@ fn r_mode_ctrl_w_restores_overwritten() {
 /// the engine fix it reports E16 and leaves the buffer alone.
 #[test]
 fn ex_reversed_range_delete_reports_e16() {
-    let f = edit("l1\nl2\nl3\nl4\nl5\n", 0, 0, &[":", "5", ",", "1", "d", "<CR>"]);
-    assert_eq!(f.text(), "l1\nl2\nl3\nl4\nl5\n", "a reversed range deletes no line");
+    let f = edit(
+        "l1\nl2\nl3\nl4\nl5\n",
+        0,
+        0,
+        &[":", "5", ",", "1", "d", "<CR>"],
+    );
+    assert_eq!(
+        f.text(),
+        "l1\nl2\nl3\nl4\nl5\n",
+        "a reversed range deletes no line"
+    );
     assert!(
         f.host.statuses.iter().any(|s| s.contains("E16")),
         "should report E16, actual: {:?}",
@@ -106,7 +119,11 @@ fn ex_reversed_range_delete_reports_e16() {
 #[test]
 fn ex_zero_address_delete() {
     let f = edit("l1\nl2\nl3\n", 0, 0, &[":", "0", "d", "<CR>"]);
-    assert_eq!(f.text(), "l2\nl3\n", "0 points at the first line, so line 1 is deleted");
+    assert_eq!(
+        f.text(),
+        "l2\nl3\n",
+        "0 points at the first line, so line 1 is deleted"
+    );
 }
 
 /// Probe I: the single-line range `:2,2d`.
@@ -121,7 +138,11 @@ fn ex_same_address_delete() {
 #[test]
 fn ex_out_of_range_address() {
     let f = edit("l1\nl2\n", 0, 0, &[":", "9", "9", "d", "<CR>"]);
-    assert_eq!(f.text(), "l1\nl2\n", "an out-of-range address deletes no line");
+    assert_eq!(
+        f.text(),
+        "l1\nl2\n",
+        "an out-of-range address deletes no line"
+    );
     assert!(
         f.host.statuses.iter().any(|s| s.contains("E16")),
         "should report E16, actual: {:?}",
@@ -161,7 +182,11 @@ fn substitute_invalid_regex_no_panic() {
     let mut f = edit("abc\n", 0, 0, &[":", "%", "s", "/"]);
     f.type_text("[abc/X");
     f.feed(["<CR>"]);
-    assert_eq!(f.text(), "abc\n", "the substitution fails, buffer untouched");
+    assert_eq!(
+        f.text(),
+        "abc\n",
+        "the substitution fails, buffer untouched"
+    );
 }
 
 /// Probe N: the replacement side is now vim semantics (after the round-31 audit
@@ -170,8 +195,14 @@ fn substitute_invalid_regex_no_panic() {
 #[test]
 fn substitute_replacement_vim_semantics() {
     let mut f = Fixture::at("abc\n", 0, 0);
-    f.feed([":", "%", "s", "/", "a", "b", "c", "/", "X", "$", "1", "y", "/", "<CR>"]);
-    assert_eq!(f.text(), "X$1y\n", "a literal $1 ($ is no longer a backreference in this engine's dialect)");
+    f.feed([
+        ":", "%", "s", "/", "a", "b", "c", "/", "X", "$", "1", "y", "/", "<CR>",
+    ]);
+    assert_eq!(
+        f.text(),
+        "X$1y\n",
+        "a literal $1 ($ is no longer a backreference in this engine's dialect)"
+    );
     // note: the engine's regex dialect (NOTES divergence #1) uses bare
     // parentheses for groups (Rust regex) and `\(` is a literal paren -- only the
     // replacement side's `\1` matches vim.
@@ -179,7 +210,11 @@ fn substitute_replacement_vim_semantics() {
     f.feed([
         ":", "%", "s", "/", "(", "a", "b", "c", ")", "/", "X", "\\", "1", "y", "/", "<CR>",
     ]);
-    assert_eq!(f.text(), "Xabcy\n", "\\1 = the first capture group (the vim backreference syntax)");
+    assert_eq!(
+        f.text(),
+        "Xabcy\n",
+        "\\1 = the first capture group (the vim backreference syntax)"
+    );
 }
 
 // ---------------------------------------------------------------- C-w/C-u typing scope (round-30 fix)
@@ -192,7 +227,11 @@ fn insert_ctrl_u_scoped_to_typed_text() {
     let mut f = edit("hello world\n", 0, 2, &["i"]);
     f.type_text("ab");
     f.feed(["<C-u>", "<Esc>"]);
-    assert_eq!(f.text(), "hello world\n", "C-u does not eat text before the insert start point");
+    assert_eq!(
+        f.text(),
+        "hello world\n",
+        "C-u does not eat text before the insert start point"
+    );
 }
 
 /// Probe T2: in insert, `C-w` is clamped to the typing start point as well (P5:
@@ -218,7 +257,11 @@ fn insert_ctrl_u_per_line() {
     let mut f = edit("aa\nbb\n", 1, 0, &["i"]);
     f.type_text("cd");
     f.feed(["<C-u>", "<Esc>"]);
-    assert_eq!(f.text(), "aa\nbb\n", "the C-u on the second line leaves the first line alone");
+    assert_eq!(
+        f.text(),
+        "aa\nbb\n",
+        "the C-u on the second line leaves the first line alone"
+    );
 }
 
 /// Probe T4: in a Replace session C-u restores everything (vim 9.1 evidence:
@@ -268,8 +311,8 @@ fn ex_ampersand_repeats_without_flags() {
         0,
         0,
         &[
-            ":", "1", ",", "1", "s", "/", "a", "/", "B", "/", "g", "<CR>",
-            ":", "2", ",", "2", "&", "<CR>",
+            ":", "1", ",", "1", "s", "/", "a", "/", "B", "/", "g", "<CR>", ":", "2", ",", "2", "&",
+            "<CR>",
         ],
     );
     assert_eq!(f.text(), "xBxBx\nxBxax\nxaxax\n");
@@ -286,9 +329,8 @@ fn ex_tilde_uses_last_search_pattern() {
         0,
         0,
         &[
-            ":", "1", ",", "1", "s", "/", "a", "/", "Q", "/", "<CR>",
-            "/", "x", "<CR>",
-            ":", "3", ",", "3", "~", "<CR>",
+            ":", "1", ",", "1", "s", "/", "a", "/", "Q", "/", "<CR>", "/", "x", "<CR>", ":", "3",
+            ",", "3", "~", "<CR>",
         ],
     );
     assert_eq!(f.text(), "Qxa\nxyx\nQax\n");
@@ -364,7 +406,11 @@ fn x_on_wide_char() {
 #[test]
 fn f_to_multibyte_target() {
     let f = edit("a中b\n", 0, 0, &["f", "中"]);
-    assert_eq!(f.cursor(), "a".len(), "f lands on the byte start of the 中 character");
+    assert_eq!(
+        f.cursor(),
+        "a".len(),
+        "f lands on the byte start of the 中 character"
+    );
 }
 
 /// Probe S: meaningless operations on an empty buffer must not panic or leave
@@ -393,7 +439,11 @@ fn empty_buffer_hostile_ops() {
     ] {
         f.feed(keys);
     }
-    assert_eq!(f.text(), "", "nothing may be created out of an empty buffer");
+    assert_eq!(
+        f.text(),
+        "",
+        "nothing may be created out of an empty buffer"
+    );
     f.feed(["i"]);
     f.type_text("ok");
     f.feed(["<Esc>"]);

@@ -78,7 +78,11 @@ fn r35_3_retab_keeps_cursor_on_same_char() {
     let mut f = Fixture::new("a\t中文x\nsecond\n");
     f.feed([":", "s", "e", "t", " ", "t", "s", "=", "8", "<CR>"]);
     f.feed(["0", "w", "l"]); // the cursor lands on 文
-    assert_eq!(f.cursor(), 5, "precondition: 0wl lands on 文 (a=0, TAB=1, 中=2..5, 文=5..8)");
+    assert_eq!(
+        f.cursor(),
+        5,
+        "precondition: 0wl lands on 文 (a=0, TAB=1, 中=2..5, 文=5..8)"
+    );
     let mut keys: Vec<String> = vec![":".to_owned()];
     keys.extend("1retab".chars().map(|c| c.to_string()));
     keys.push("<CR>".to_owned());
@@ -88,7 +92,11 @@ fn r35_3_retab_keeps_cursor_on_same_char() {
         "a       中文x\nsecond\n",
         "with ts=8 the TAB (column 1, width 7) expands to 7 spaces"
     );
-    assert_eq!(f.cursor(), 11, "oracle [0,1,12,0]: the cursor stays on 文 at its new byte position 11");
+    assert_eq!(
+        f.cursor(),
+        11,
+        "oracle [0,1,12,0]: the cursor stays on 文 at its new byte position 11"
+    );
 }
 
 // ---- R35-4 (P1): after `:ce`/`:ri`/`:le` the cursor stays on the same char --
@@ -104,8 +112,16 @@ fn r35_4_align_keeps_cursor_on_same_char() {
     keys.extend("ce 20".chars().map(|c| c.to_string()));
     keys.push("<CR>".to_owned());
     f.feed(keys);
-    assert_eq!(f.text(), "     hello 中文\nsecond\n", "centring pads to 5 columns");
-    assert_eq!(f.cursor(), 5, "oracle [0,1,6,0]: the cursor stays on h at its new byte position 5");
+    assert_eq!(
+        f.text(),
+        "     hello 中文\nsecond\n",
+        "centring pads to 5 columns"
+    );
+    assert_eq!(
+        f.cursor(),
+        5,
+        "oracle [0,1,6,0]: the cursor stays on h at its new byte position 5"
+    );
 }
 
 // ---- R35-6 (P1): `r<C-E>` skips each position with no neighbour char instead
@@ -121,8 +137,16 @@ fn r35_6_r_ctrl_e_skips_missing_neighbor_chars() {
     let mut f = Fixture::new("abcdef\nabX\n");
     f.feed(["0", "l", "l", "2", "r"]);
     f.feed_raw(vimcore::key::Key::ctrl_char('e'));
-    assert_eq!(f.text(), "abXdef\nabX\n", "oracle: 'c' ← 'X', 'd' skipped and left as is");
-    assert_eq!(f.cursor(), 3, "oracle [0,1,4,0]: the cursor lands on the last handled position 'd'");
+    assert_eq!(
+        f.text(),
+        "abXdef\nabX\n",
+        "oracle: 'c' ← 'X', 'd' skipped and left as is"
+    );
+    assert_eq!(
+        f.cursor(),
+        3,
+        "oracle [0,1,4,0]: the cursor lands on the last handled position 'd'"
+    );
 }
 
 // ---- R35-7 (P1): when `r<C-E>` replaces with a shorter char the cursor lands
@@ -139,8 +163,16 @@ fn r35_7_r_ctrl_e_cursor_on_shorter_replacement() {
     assert_eq!(f.cursor(), 7);
     f.feed(["r"]);
     f.feed_raw(vimcore::key::Key::ctrl_char('e'));
-    assert_eq!(f.text(), "\nｱｲe漢ｱｲｳ字\none\n", "ｳ ← the 'e' at col 2 of the neighbouring line");
-    assert_eq!(f.cursor(), 7, "the cursor lands on the replacement char 'e' (byte 7), not inside 漢");
+    assert_eq!(
+        f.text(),
+        "\nｱｲe漢ｱｲｳ字\none\n",
+        "ｳ ← the 'e' at col 2 of the neighbouring line"
+    );
+    assert_eq!(
+        f.cursor(),
+        7,
+        "the cursor lands on the replacement char 'e' (byte 7), not inside 漢"
+    );
     assert!(f.text().is_char_boundary(f.cursor()));
 }
 

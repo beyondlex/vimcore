@@ -17,7 +17,6 @@ use common::{assert_addressable, xorshift};
 
 use vimcore::key::parse_key_sequence;
 
-
 const KEYS: &[&str] = &[
     // Paths fixed this round
     "<C-w>",

@@ -12,7 +12,11 @@ use vimcore::buffer::VimBuffer;
 #[test]
 fn till_repeat_semicolon_advances_to_next_target() {
     let f = edit("a1b2c3d2e\n", 0, 0, &["t", "2", ";"]);
-    assert_eq!(f.vim.cursor_offset(), 6, "t2; must park before the SECOND 2");
+    assert_eq!(
+        f.vim.cursor_offset(),
+        6,
+        "t2; must park before the SECOND 2"
+    );
 }
 
 /// PROBE: vim 9.1, `t2;;` — the second `;` has no target left, the cursor stays put.
@@ -75,7 +79,11 @@ fn noop_operator_does_not_enter_changelist() {
     f.feed(["x"]); // real change at 0
     f.feed(["j", "d", "$"]); // no-op on the empty line
     f.feed(["g", "g", "g", ";"]);
-    assert_eq!(f.vim.cursor_offset(), 0, "empty-span d$ must not record a change");
+    assert_eq!(
+        f.vim.cursor_offset(),
+        0,
+        "empty-span d$ must not record a change"
+    );
 }
 
 /// PROBE: vim 9.1, on `"a\\"` (the line content is `"a\"` — a double backslash before the closing
@@ -87,7 +95,11 @@ fn quote_object_counts_backslash_run_parity() {
     f.feed(["c", "i", "\""]);
     f.type_text("X");
     f.feed(["escape"]);
-    assert_eq!(f.text(), "\"X\"\n", "double backslash = literal, quote is real");
+    assert_eq!(
+        f.text(),
+        "\"X\"\n",
+        "double backslash = literal, quote is real"
+    );
 }
 
 /// A single-backslash escaped quote is still skipped (`"a\"b"` pairs as "a\"b").
@@ -105,14 +117,25 @@ fn quote_object_single_escape_still_skipped() {
 #[test]
 fn ap_on_last_paragraph_takes_leading_blank() {
     let f = edit("para1\n\npara2\n", 2, 0, &["d", "a", "p"]);
-    assert_eq!(f.text(), "para1\n", "separator blank goes with the paragraph");
+    assert_eq!(
+        f.text(),
+        "para1\n",
+        "separator blank goes with the paragraph"
+    );
 }
 
 /// PROBE: vim 9.1, on `abc`, `gg0"ax` → @a='a' and the unnamed register is also 'a'.
 #[test]
 fn register_prefix_routes_x_into_named_register() {
     let f = edit("abc\n", 0, 0, &["\"", "a", "x"]);
-    let reg = f.vim.registers.lock().unwrap().get('a').cloned().expect("register a populated");
+    let reg = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('a')
+        .cloned()
+        .expect("register a populated");
     assert_eq!(reg.text, "a", "\"ax must delete into register a");
 }
 
@@ -120,7 +143,14 @@ fn register_prefix_routes_x_into_named_register() {
 #[test]
 fn register_prefix_routes_x_backwards_into_named_register() {
     let f = edit("xabc\n", 0, 2, &["\"", "a", "X"]);
-    let reg = f.vim.registers.lock().unwrap().get('a').cloned().expect("register a populated");
+    let reg = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('a')
+        .cloned()
+        .expect("register a populated");
     assert_eq!(reg.text, "a", "\"X must delete into register a");
 }
 
@@ -131,7 +161,14 @@ fn register_prefix_routes_substitute_into_named_register() {
     f.feed(["\"", "a", "s"]);
     f.type_text("Z");
     f.feed(["escape"]);
-    let reg = f.vim.registers.lock().unwrap().get('a').cloned().expect("register a populated");
+    let reg = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('a')
+        .cloned()
+        .expect("register a populated");
     assert_eq!(reg.text, "a", "\"as must delete into register a");
     assert_eq!(f.text(), "Zbc\n");
 }
@@ -140,7 +177,12 @@ fn register_prefix_routes_substitute_into_named_register() {
 /// equivalent to no prefix, and the numbered ring rotates as usual.
 #[test]
 fn double_quote_register_prefix_behaves_like_no_prefix() {
-    let f = edit("a\nb\n", 0, 0, &["d", "d", "\"\"", "d", "d", "g", "g", "\"", "1", "p"]);
+    let f = edit(
+        "a\nb\n",
+        0,
+        0,
+        &["d", "d", "\"\"", "d", "d", "g", "g", "\"", "1", "p"],
+    );
     // Byte convention follows 'fixendofline' (write-back appends the trailing newline)
     assert_eq!(f.text(), "\nb\n", "\"\"dd must rotate the numbered ring");
 }
@@ -198,10 +240,17 @@ fn mapping_still_applies_between_commands() {
 #[test]
 fn recursive_mapping_depth_guard_stops() {
     let mut f = Fixture::new("abc\n");
-    f.vim.keymaps.map_str(vimcore::keymap::ModeClass::Normal, "x", "y");
-    f.vim.keymaps.map_str(vimcore::keymap::ModeClass::Normal, "y", "x");
+    f.vim
+        .keymaps
+        .map_str(vimcore::keymap::ModeClass::Normal, "x", "y");
+    f.vim
+        .keymaps
+        .map_str(vimcore::keymap::ModeClass::Normal, "y", "x");
     f.feed(["x"]);
-    assert!(f.host.bells > 0, "mutual mappings must trip the breaker and ring");
+    assert!(
+        f.host.bells > 0,
+        "mutual mappings must trip the breaker and ring"
+    );
     assert_eq!(f.text(), "abc\n", "the queue is cleared, buffer untouched");
 }
 
@@ -235,27 +284,44 @@ fn guard_abort_resets_noremap_budget() {
 #[test]
 fn count_before_colon_becomes_range() {
     let f = edit("a\nb\nc\nd\ne\n", 0, 0, &["3", ":", "enter"]);
-    assert_eq!(f.vim.cursor_offset(), 4, "3:'s range end address = line 3 (1-based)");
+    assert_eq!(
+        f.vim.cursor_offset(),
+        4,
+        "3:'s range end address = line 3 (1-based)"
+    );
 }
 
 /// PROBE: vim 9.1, after `3:<Esc>`, `j` moves exactly 1 line — the count is consumed when the prompt is cancelled.
 #[test]
 fn count_dropped_on_cancelled_colon() {
     let f = edit("a\nb\nc\nd\ne\n", 0, 0, &["3", ":", "escape", "j"]);
-    assert_eq!(f.vim.cursor_offset(), 2, "after cancelling, the count must not amplify the following j");
+    assert_eq!(
+        f.vim.cursor_offset(),
+        2,
+        "after cancelling, the count must not amplify the following j"
+    );
 }
 
 /// PROBE: vim 9.1, after `2/x<Esc>`, `x` deletes exactly 1 character.
 #[test]
 fn count_dropped_on_cancelled_search() {
     let f = edit("aXbXc\n", 0, 0, &["2", "/", "x", "escape", "x"]);
-    assert_eq!(f.text(), "XbXc\n", "a cancelled search must not make x delete two characters");
+    assert_eq!(
+        f.text(),
+        "XbXc\n",
+        "a cancelled search must not make x delete two characters"
+    );
 }
 
 /// PROBE: vim 9.1, `3/foo<CR>` (cursor not on a match) → jump to the 3rd match.
 #[test]
 fn count_before_search_jumps_to_nth_match() {
-    let f = edit("x\nfoo\ny\nfoo\nz\nfoo\n", 0, 0, &["3", "/", "f", "o", "o", "enter"]);
+    let f = edit(
+        "x\nfoo\ny\nfoo\nz\nfoo\n",
+        0,
+        0,
+        &["3", "/", "f", "o", "o", "enter"],
+    );
     assert_eq!(
         f.vim.cursor_offset(),
         f.buf.line_start(5),
@@ -267,7 +333,11 @@ fn count_before_search_jumps_to_nth_match() {
 #[test]
 fn visual_colon_drops_count() {
     let f = edit("a\nb\nc\n", 0, 0, &["V", "3", "v", ":", "escape", "j"]);
-    assert_eq!(f.vim.cursor_offset(), 2, "after a visual : the count must not leak into j");
+    assert_eq!(
+        f.vim.cursor_offset(),
+        2,
+        "after a visual : the count must not leak into j"
+    );
 }
 
 // ---- Ex command surface (vim 9.1 probes P13-P17/P50/P54, B1-B8) ------------
@@ -286,7 +356,12 @@ fn bang_on_delete_yank_reports_e477() {
     // messages sampling)
     assert_eq!(f2.host.statuses.last().unwrap(), "E477: No ! allowed");
     assert_eq!(
-        f2.vim.registers.lock().unwrap().get('0').map(|r| r.text.clone()),
+        f2.vim
+            .registers
+            .lock()
+            .unwrap()
+            .get('0')
+            .map(|r| r.text.clone()),
         None,
         "y! did not execute (no yank-register side effect)"
     );
@@ -295,8 +370,20 @@ fn bang_on_delete_yank_reports_e477() {
 /// PROBE: the packed form `:y a3` = register a + count 3 (@a = 'b c ').
 #[test]
 fn packed_register_count_yank() {
-    let f = edit("a\nb\nc\nd\ne\n", 0, 0, &[":", "2", "y", " ", "a", "3", "<CR>"]);
-    let reg = f.vim.registers.lock().unwrap().get('a').cloned().expect("register a");
+    let f = edit(
+        "a\nb\nc\nd\ne\n",
+        0,
+        0,
+        &[":", "2", "y", " ", "a", "3", "<CR>"],
+    );
+    let reg = f
+        .vim
+        .registers
+        .lock()
+        .unwrap()
+        .get('a')
+        .cloned()
+        .expect("register a");
     assert_eq!(reg.text, "b\nc\nd\n", "a3 = register a + 3 lines");
 }
 
@@ -328,12 +415,22 @@ fn out_of_range_addresses_report_e16() {
         // feed goes character by character, so the slice above does not work —— construct them one by one
         drop(f);
     }
-    let f = edit("a\nb\nc\n", 0, 0, &[":", "1", "0", "0", "0", "0", "0", "0", "d", "<CR>"]);
+    let f = edit(
+        "a\nb\nc\n",
+        0,
+        0,
+        &[":", "1", "0", "0", "0", "0", "0", "0", "d", "<CR>"],
+    );
     assert_eq!(f.text(), "a\nb\nc\n", "an out-of-range d does not execute");
     let last = f.host.statuses.last().map(String::as_str).unwrap_or("");
     assert!(last.starts_with("E16"), "got {last:?}");
 
-    let f2 = edit("a\nb\nc\n", 0, 0, &[":", "2", ",", "9", "9", "9", "9", "9", "d", "<CR>"]);
+    let f2 = edit(
+        "a\nb\nc\n",
+        0,
+        0,
+        &[":", "2", ",", "9", "9", "9", "9", "9", "d", "<CR>"],
+    );
     let last = f2.host.statuses.last().map(String::as_str).unwrap_or("");
     assert!(last.starts_with("E16"), "got {last:?}");
     assert_eq!(f2.text(), "a\nb\nc\n");
@@ -346,20 +443,34 @@ fn out_of_range_addresses_report_e16() {
 /// PROBE: `:s/a\/b/x/` matches the literal `a/b` (escaped delimiter; previously the parse was chopped up).
 #[test]
 fn escaped_delimiter_in_substitute() {
-    let f = edit("a/b\n", 0, 0, &[
-        ":", "s", "/", "a", "\\", "/", "b", "/", "x", "/", "<CR>",
-    ]);
-    assert_eq!(f.text(), "x\n", "an escaped delimiter does not split the pattern");
+    let f = edit(
+        "a/b\n",
+        0,
+        0,
+        &[":", "s", "/", "a", "\\", "/", "b", "/", "x", "/", "<CR>"],
+    );
+    assert_eq!(
+        f.text(),
+        "x\n",
+        "an escaped delimiter does not split the pattern"
+    );
 }
 
 /// PROBE: `:%s/foo//n` → "2 matches on 2 lines", buffer untouched (`n` = report only; previously
 /// the flag was ignored and a destructive substitution ran).
 #[test]
 fn substitute_n_flag_reports_without_modifying() {
-    let f = edit("foo bar\nx foo y\n", 0, 0, &[
-        ":", "%", "s", "/", "f", "o", "o", "/", "/", "n", "<CR>",
-    ]);
-    assert_eq!(f.text(), "foo bar\nx foo y\n", "the n flag does not modify the buffer");
+    let f = edit(
+        "foo bar\nx foo y\n",
+        0,
+        0,
+        &[":", "%", "s", "/", "f", "o", "o", "/", "/", "n", "<CR>"],
+    );
+    assert_eq!(
+        f.text(),
+        "foo bar\nx foo y\n",
+        "the n flag does not modify the buffer"
+    );
     let last = f.host.statuses.last().map(String::as_str).unwrap_or("");
     assert_eq!(last, "2 matches on 2 lines");
 }
@@ -370,12 +481,16 @@ fn set_spellings_and_amp_reset() {
     let mut f = Fixture::new("a\n");
     f.feed([":", "s", "e", " ", "t", "s", "=", "2", "<CR>"]);
     assert_eq!(f.vim.options.tabstop, 2, ":se ts=2 takes effect");
-    f.feed([":", "s", "e", "t", "l", "o", "c", "a", "l", " ", "t", "s", "=", "6", "<CR>"]);
+    f.feed([
+        ":", "s", "e", "t", "l", "o", "c", "a", "l", " ", "t", "s", "=", "6", "<CR>",
+    ]);
     assert_eq!(f.vim.options.tabstop, 6, ":setlocal = :set");
     f.feed([":", "s", "e", "t", " ", "t", "s", "&", "<CR>"]);
     assert_eq!(f.vim.options.tabstop, 4, "ts& resets to default");
     f.feed([":", "s", "e", "t", " ", "t", "s", "=", "3", "<CR>"]);
-    f.feed([":", "s", "e", "t", " ", "t", "s", "&", "v", "i", "m", "<CR>"]);
+    f.feed([
+        ":", "s", "e", "t", " ", "t", "s", "&", "v", "i", "m", "<CR>",
+    ]);
     assert_eq!(f.vim.options.tabstop, 4, "ts&vim resets the same way");
 }
 
@@ -438,7 +553,11 @@ fn replace_bs_restores_matching_position() {
     f.type_text("ab");
     f.feed(["<BS>"]);
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "axyz\n", "BS restores the entry matching the position");
+    assert_eq!(
+        f.text(),
+        "axyz\n",
+        "BS restores the entry matching the position"
+    );
 }
 
 /// PROBE matrix (Q8b/Q8c/P23b/P23d): BS after a cursor move is a **complete no-op** — the top-of-stack
@@ -452,7 +571,11 @@ fn replace_bs_after_cursor_move_is_noop() {
     f.feed(["<Left>"]);
     f.feed(["<BS>"]);
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "abc\n", "P23b: BS after a move does not change the text");
+    assert_eq!(
+        f.text(),
+        "abc\n",
+        "P23b: BS after a move does not change the text"
+    );
 
     // P23d: Left Left Right BS → likewise nothing moves
     let mut f2 = edit("xyz\n", 0, 0, &["R"]);
@@ -460,7 +583,11 @@ fn replace_bs_after_cursor_move_is_noop() {
     f2.feed(["<Left>", "<Left>", "<Right>"]);
     f2.feed(["<BS>"]);
     f2.feed(["<Esc>"]);
-    assert_eq!(f2.text(), "abc\n", "P23d: BS after a move does not change the text");
+    assert_eq!(
+        f2.text(),
+        "abc\n",
+        "P23d: BS after a move does not change the text"
+    );
 }
 
 /// PROBE (P23c): Right has nowhere to go at line end, the cursor is still at the typing frontier →
@@ -472,7 +599,11 @@ fn replace_bs_at_stuck_right_still_restores() {
     f.feed(["<Right>"]);
     f.feed(["<BS>"]);
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "abz\n", "P23c: Right stuck at line end, BS restores normally");
+    assert_eq!(
+        f.text(),
+        "abz\n",
+        "P23c: Right stuck at line end, BS restores normally"
+    );
 }
 
 /// PROBE (Q8d): BS on a character appended past line end = a pure delete (None entry), then the
@@ -484,7 +615,11 @@ fn replace_bs_appended_char_deletes_then_restores() {
     f.feed(["<BS>"]);
     f.feed(["<BS>"]);
     f.feed(["<Esc>"]);
-    assert_eq!(f.text(), "abcz\n", "Q8d: appended character deleted, overwritten character restored");
+    assert_eq!(
+        f.text(),
+        "abcz\n",
+        "Q8d: appended character deleted, overwritten character restored"
+    );
 }
 
 /// PROBE (P24): under autoindent, `3ifoo<CR>bar<Esc>` yields three foo/bar groups — the count
@@ -555,7 +690,10 @@ fn set_line_trailing_comment_dropped() {
     let config = vimcore::config::parse("set ts=4 \" my preference\n");
     assert_eq!(
         config.settings,
-        vec![vimcore::config::Setting::Value("ts".to_owned(), "4".to_owned())],
+        vec![vimcore::config::Setting::Value(
+            "ts".to_owned(),
+            "4".to_owned()
+        )],
         "only one setting, ts=4"
     );
 }
