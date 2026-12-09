@@ -382,6 +382,24 @@ impl VimState {
         c.is_ascii_digit() || matches!(c, '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ')
     }
 
+    /// Whether the bytes after the opening `/` or `?` of an Ex search
+    /// address contain that delimiter UNESCAPED. If they do not, the address
+    /// is unterminated and the WHOLE rest of the line is the pattern (vim's
+    /// `get_address` scan); `:/a\/b` is therefore the pattern `a\/b`, not a
+    /// closed `a\` followed by a bogus `b`.
+    fn search_address_is_terminated(rest: &str, term: char) -> bool {
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                // consume the escaped byte so `\/` never closes the address
+                chars.next();
+            } else if c == term {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(crate) fn begin_cmdline(&mut self, prompt: char) {
         self.cmdline.buffer.clear();
         self.cmdline.cursor = 0;
@@ -1319,10 +1337,16 @@ impl VimState {
         // audit backlog 5; the old comma-split read the `?` as a broken address and
         // E16'd). A hit parks on the match line's first non-blank, exactly
         // like the closed search address; the empty pattern reuses the last
-        // search (oracle: `://` with no history = E35).
-        if (line.starts_with('/') || line.starts_with('?'))
-            && !line[1..].contains(line.chars().next().unwrap())
-        {
+        // search (oracle: `://` with no history = E35). The terminator test is
+        // ESCAPE-AWARE: `:/a\/b` has no closing `/`, so the whole `a\/b` is
+        // the pattern (a plain `contains('/')` read it as a closed `a\` plus a
+        // bogus `b` and E16'd).
+        let unterminated_search = line
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '/' | '?'))
+            .is_some_and(|term| !Self::search_address_is_terminated(&line[1..], term));
+        if unterminated_search {
             let backward = line.starts_with('?');
             let mut pattern = line[1..].to_owned();
             if pattern.is_empty() {
@@ -1368,6 +1392,8 @@ impl VimState {
             self.search.pattern = Some(pattern.to_owned());
             self.search.forward = !backward;
             self.search.last_matches = matches.clone();
+            // mirror into `@/` like every other search (PROC)
+            self.regs().store_search(pattern);
             let first = matches
                 .iter()
                 .find(|m| ctx.buf.offset_to_line(m.start) == target)
