@@ -753,3 +753,39 @@ fn star_on_blank_line_reports_e348() {
     let last = f.host.statuses.last().map(String::as_str).unwrap_or("");
     assert_eq!(last, "E348: No string under cursor");
 }
+
+/// Vim's `find_ident_at_pos` pass 2 backs up to the HEAD of the punctuation
+/// run before taking the non-blank text, so `*` from MID-run searches the
+/// whole run. 9.1 oracle: `a!!!`/col 3 and `!!!`/col 2 both set `@/` to
+/// `!!!`; the old engine started at the cursor and searched the lone `!`.
+#[test]
+fn star_on_mid_punctuation_run_takes_the_whole_run() {
+    for (text, col) in [("a!!!", 2usize), ("!!!", 1), ("!!@@", 2), ("!!@@", 3)] {
+        let mut f = Fixture::new(&format!("{text}\nzz\n{text}\n"));
+        f.vim.cursor.offset = col;
+        f.feed(["*"]);
+        let want = punctuation_run(text, col);
+        assert_eq!(
+            f.vim.search.pattern.as_deref(),
+            // `!`/`@` are not regex metacharacters, so the stored literal is
+            // the run unchanged
+            Some(want),
+            "* from col {col} of {text:?} searches the punctuation run"
+        );
+    }
+}
+
+/// Maximal run of non-word non-blank chars containing `col` (ASCII fixture).
+fn punctuation_run(text: &str, col: usize) -> &str {
+    let bytes = text.as_bytes();
+    let is_run = |b: u8| !b.is_ascii_whitespace() && !b.is_ascii_alphanumeric() && b != b'_';
+    let mut lo = col;
+    while lo > 0 && is_run(bytes[lo - 1]) {
+        lo -= 1;
+    }
+    let mut hi = col;
+    while hi < bytes.len() && is_run(bytes[hi]) {
+        hi += 1;
+    }
+    &text[lo..hi]
+}

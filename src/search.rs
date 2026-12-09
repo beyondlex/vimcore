@@ -912,12 +912,30 @@ pub fn search_word_under_cursor(
         }
     }
     // pass 2: no word anywhere ahead — the first non-blank run on the line,
-    // taken LITERALLY (no word boundaries; `!!!` searches as a whole)
+    // taken LITERALLY (no word boundaries; `!!!` searches as a whole).
+    // The run starts at the head of the PUNCTUATION run: vim's
+    // find_ident_at_pos step 2 backs up while the previous char is
+    // non-blank and not a word char (`i == 1` arm), so `*` on the last `!`
+    // of `a!!!` searches `!!!`, not the single `!` (9.1 oracle:
+    // `a!!!`/col3 and `!!!`/col2 both give `@/` = `!!!`).
     let mut o = offset;
     while o < line_end
         && matches!(buf.char_at(o), Some(c) if c.is_whitespace() || crate::buffer::is_cluster_continuation(c))
     {
         o += buf.char_at(o).map(|c| c.len_utf8()).unwrap_or(1);
+    }
+    let line_start = buf.line_start(buf.offset_to_line(offset));
+    while o > line_start {
+        let Some(prev) = buf.prev_char_offset(o) else {
+            break;
+        };
+        if prev < line_start {
+            break;
+        }
+        match buf.char_at(prev) {
+            Some(c) if !c.is_whitespace() && !is_word_char(c) => o = prev,
+            _ => break,
+        }
     }
     if o >= line_end {
         return false;
