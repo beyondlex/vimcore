@@ -82,8 +82,9 @@ fn zz_saves_and_quits_zq_quits() {
 }
 
 /// `:b` / `:b1` re-select the current buffer quietly; `:b2` is E86 and
-/// `:b0` E939. vim 9.1 probes: `:b`/`:b1` print nothing, `:b2` →
-/// "E86: Buffer 2 does not exist", `:b0` → "E939: Positive count required".
+/// `:b0` E939, a name is E94. vim 9.1 probes: `:b`/`:b1` print nothing,
+/// `:b2` → "E86: Buffer 2 does not exist", `:b0` → "E939: Positive count
+/// required", `:b foo` → "E94: No matching buffer for foo".
 #[test]
 fn colon_b_addresses_the_current_buffer() {
     for (cmd, expected) in [
@@ -91,6 +92,7 @@ fn colon_b_addresses_the_current_buffer() {
         ("b1", None),
         ("b2", Some("E86")),
         ("b0", Some("E939")),
+        ("b foo", Some("E94")),
     ] {
         let mut f = fixture();
         f.feed([":"])

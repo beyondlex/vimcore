@@ -1775,21 +1775,31 @@ impl VimState {
         if line == "b" || line == "buffer" {
             return;
         }
+        // `buffer` first: `b` is its prefix, so the generic `b` strip would
+        // otherwise shadow it.
         if let Some(rest) = line
-            .strip_prefix("b")
-            .or_else(|| line.strip_prefix("buffer"))
+            .strip_prefix("buffer")
+            .or_else(|| line.strip_prefix('b'))
             .filter(|r| !r.is_empty())
         {
             let rest = rest.trim();
-            if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+            // `+`/`+N`/`-` are line jumps within the current buffer; the
+            // engine has no separate buffer list to target by name.
+            if rest.starts_with(|c: char| c == '+' || c == '-') {
+                return;
+            }
+            if rest.bytes().all(|b| b.is_ascii_digit()) {
                 let Ok(n) = rest.parse::<usize>() else {
                     return;
                 };
-                if n == 0 {
-                    self.report_error(ctx, "E939: Positive count required");
-                } else if n != 1 {
-                    self.report_error(ctx, &format!("E86: Buffer {n} does not exist"));
+                match n {
+                    0 => self.report_error(ctx, "E939: Positive count required"),
+                    1 => {}
+                    _ => self.report_error(ctx, &format!("E86: Buffer {n} does not exist")),
                 }
+            } else {
+                // vim's :b{name} miss (9.1 probe: `:b foo` → E94)
+                self.report_error(ctx, &format!("E94: No matching buffer for {rest}"));
             }
             return;
         }
