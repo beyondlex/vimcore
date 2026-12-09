@@ -218,25 +218,7 @@ impl VimState {
         let [_, rep, ..] = fields.as_slice() else {
             return no_flags;
         };
-        // escape only UNESCAPED separators — the stored pattern is raw regex
-        // source where `\/` already travels escaped; re-escaping the
-        // backslash would turn `a\/b` into `a\\/b` (a literal backslash)
-        let mut escaped = String::with_capacity(pattern.len());
-        let mut chars = pattern.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                escaped.push(c);
-                if let Some(&n) = chars.peek() {
-                    escaped.push(n);
-                    chars.next();
-                }
-            } else if c == sep {
-                escaped.push('\\');
-                escaped.push(c);
-            } else {
-                escaped.push(c);
-            }
-        }
+        let escaped = Self::escape_unescaped_separators(&pattern, sep);
         format!("s{sep}{escaped}{sep}{rep}{sep}")
     }
 
