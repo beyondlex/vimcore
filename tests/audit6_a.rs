@@ -303,6 +303,26 @@ fn at_register_executes_ex() {
     );
 }
 
+/// `:@a` with a failing FIRST line: vim's `do_cmdline` stops the register's
+/// remaining lines (9.1 probe: register "foo\n1d\n" via `@a` leaves the
+/// buffer intact). The engine used to run every line regardless.
+#[test]
+fn at_register_stops_at_the_first_failing_line() {
+    let mut f = Fixture::new("aaa\nbbb\n");
+    f.vim.registers.lock().unwrap().store_yank(
+        Some('a'),
+        "foo\n1d\n".into(),
+        vimcore::registers::RegisterKind::Linewise,
+    );
+    ex(&mut f, "@a");
+    assert!(
+        f.host.statuses.iter().any(|s| s.contains("E492")),
+        "the first line reports E492: {:?}",
+        f.host.statuses
+    );
+    assert_eq!(f.text(), "aaa\nbbb\n", "the tail line never runs");
+}
+
 // ------------------------------------------------------------- E-A-11 (P2)
 // The whole cmdline cursor-editing family is missing: `<C-b>`/`<C-e>`/
 // `<Left>`/`<Right>`/`<Home>`/`<End>` (c_CTRL-B/c_CTRL-E/c_<Left>/c_<Right>)

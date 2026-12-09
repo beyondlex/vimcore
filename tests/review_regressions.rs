@@ -3209,6 +3209,28 @@ fn substitute_bang_variant_still_splits_on_bar() {
     );
 }
 
+/// vim's `do_cmdline` stops a `|` chain at the first failing command; the
+/// engine used to run the tail regardless. 9.1 probes: `:%s/zzz/y/|1d`,
+/// `:d 3x|1d` and `:foo|1d` all leave the buffer untouched, while a clean
+/// head (`:1d|s/.../`) still runs the tail.
+#[test]
+fn bar_tail_is_skipped_after_a_head_error() {
+    for cmd in [
+        "%s/zzz/y/|1d",
+        "%s/a/b/3|1d",
+        "sort zz|1d",
+        "d 3x|1d",
+        "foo|1d",
+    ] {
+        let mut g = Fixture::new("aaa\nbbb\n");
+        ex(&mut g, cmd);
+        assert_eq!(g.text(), "aaa\nbbb\n", "vim leaves the buffer alone: {cmd}");
+    }
+    let mut ok = Fixture::new("aaa\nbbb\n");
+    ex(&mut ok, "1d|s/bbb/B/");
+    assert_eq!(ok.text(), "B\n", "a clean head still runs the tail");
+}
+
 #[test]
 fn search_address_keeps_trailing_escaped_delimiter() {
     // `:/foo\/<CR>`: the trailing `\/` is the PATTERN's escaped slash, not

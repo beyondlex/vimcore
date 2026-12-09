@@ -466,6 +466,12 @@ pub struct VimState {
     /// A bell rang during the current replayed key (@/`.` count rounds):
     /// vim aborts the whole replay on the first error (`:h @`).
     pub(crate) replay_error: bool,
+    /// The last `execute_ex` call ended in an error message. vim's
+    /// `do_cmdline` stops a `|` command chain at the first failing command
+    /// (`:s/zzz/y/|1d` deletes nothing), while the engine used to run the
+    /// tail unconditionally. Cleared at the start of every top-level
+    /// `execute_ex`; the bar splitter reads it between the head and tail.
+    pub(crate) ex_error: bool,
     /// The `!{motion}` operator span before the prompt opens (audit B3): on
     /// Enter, filter these lines through the shell command typed in the prompt.
     pub(crate) filter_span: Option<ops::OpSpan>,
@@ -693,6 +699,7 @@ impl VimState {
             pending_restore_from_redo: false,
             undo_hint_offset: None,
             replay_error: false,
+            ex_error: false,
             expr_prompt_insert_origin: false,
             op_from_object: false,
             insert_quote: None,
@@ -1582,6 +1589,7 @@ impl VimState {
     /// calling the host method directly.
     pub(crate) fn report_error(&mut self, ctx: &mut Ctx, message: &str) {
         ctx.host.status_message(message);
+        self.ex_error = true;
         self.fail_replay(ctx);
     }
 

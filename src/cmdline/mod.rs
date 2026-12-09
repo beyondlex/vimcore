@@ -1306,6 +1306,11 @@ impl VimState {
             self.report_error(ctx, "E169: Command too recursive");
             return;
         }
+        // A top-level line owns the error flag: the last command's outcome
+        // must not leak into the `|` split of the NEXT typed line.
+        if self.ex_depth == 0 {
+            self.ex_error = false;
+        }
         self.ex_depth += 1;
         self.execute_ex_inner(ctx, line);
         self.ex_depth -= 1;
@@ -1520,7 +1525,12 @@ impl VimState {
             let range_text = &full_line[..full_line.len() - line.len()];
             let head = format!("{}{}", range_text, &line[..bar]);
             self.execute_ex(ctx, &head);
-            self.execute_ex(ctx, line[bar + 1..].trim());
+            // vim's do_cmdline runs a `|` tail only when the head succeeded
+            // (9.1 probes: `:s/zzz/y/|1d`, `:d 3x|1d`, `:foo|1d` all leave
+            // the buffer alone, while `:1d|s/x/y/` runs the tail).
+            if !self.ex_error {
+                self.execute_ex(ctx, line[bar + 1..].trim());
+            }
             return;
         }
         // Host-registered commands run BEFORE the built-in table — an
@@ -4201,6 +4211,12 @@ impl VimState {
                 continue;
             }
             self.execute_ex(ctx, cmd);
+            // vim's do_cmdline aborts the remaining register lines on the
+            // first error (9.1 probe: `@a` holding "foo\n1d\n" leaves the
+            // buffer intact). The old loop ran every line regardless.
+            if self.ex_error {
+                break;
+            }
         }
     }
 
