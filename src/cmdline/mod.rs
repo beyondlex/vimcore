@@ -4043,9 +4043,10 @@ impl VimState {
             if let Some(rest) = line.strip_prefix(cmd) {
                 let ok = rest.is_empty()
                     || rest.starts_with(' ')
-                    || rest.chars().next().is_some_and(|c| {
-                        Self::is_range_char(c) || matches!(c, '\'' | '/' | '?')
-                    });
+                    || rest
+                        .chars()
+                        .next()
+                        .is_some_and(|c| Self::is_range_char(c) || matches!(c, '\'' | '/' | '?'));
                 if ok {
                     return Some((copy, rest));
                 }
