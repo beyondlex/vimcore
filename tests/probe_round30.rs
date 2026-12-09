@@ -92,10 +92,11 @@ fn r_mode_ctrl_w_restores_overwritten() {
 // ---------------------------------------------------------------- Ex range boundaries
 
 /// Probe G: the reversed range `:5,1d` -- vim asks interactively whether to
-/// swap, and refuses in script mode (9.1 evidence: no line is deleted). After
-/// the engine fix it reports E16 and leaves the buffer alone.
+/// swap, and refuses in script mode (9.1 evidence: no line is deleted) with
+/// `E493: Backwards range given: 5,1d`. The engine reports the same text and
+/// leaves the buffer alone.
 #[test]
-fn ex_reversed_range_delete_reports_e16() {
+fn ex_reversed_range_delete_reports_e493() {
     let f = edit(
         "l1\nl2\nl3\nl4\nl5\n",
         0,
@@ -108,8 +109,11 @@ fn ex_reversed_range_delete_reports_e16() {
         "a reversed range deletes no line"
     );
     assert!(
-        f.host.statuses.iter().any(|s| s.contains("E16")),
-        "should report E16, actual: {:?}",
+        f.host
+            .statuses
+            .iter()
+            .any(|s| s == "E493: Backwards range given: 5,1d"),
+        "should report E493 quoting the command as typed, actual: {:?}",
         f.host.statuses
     );
 }

@@ -2955,11 +2955,12 @@ impl VimState {
                 );
                 // A REVERSED range (`:5,1d`) is a typo — vim asks
                 // "Backwards range given, OK to swap?" interactively and
-                // refuses in script mode (9.1 probe: `:5,1d` deletes
-                // nothing). The engine used to swap silently, so one
+                // refuses in script mode with `E493: Backwards range given:
+                // 5,1d` (9.1 probe; the message quotes the whole command as
+                // typed). The engine used to swap silently, so one
                 // transposed digit wiped the whole buffer. Error + no-op.
                 if a > b {
-                    return Err("E16: Invalid range".to_owned());
+                    return Err(format!("E493: Backwards range given: {line}"));
                 }
                 Ok((Some((a, b)), addresses.len(), rest.trim_start()))
             }
