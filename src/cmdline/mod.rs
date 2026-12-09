@@ -109,9 +109,17 @@ enum Align {
 
 /// A parsed `[range]`: the clamped `(first, last)` lines, how many addresses
 /// the user actually TYPED (a bare `:5j` is one address and joins with the
-/// next line; `:2,2j` typed two equal ones and is a no-op — vim), and the
-/// command text that follows the range.
-type ParsedRange<'a> = (Option<(usize, usize)>, usize, &'a str);
+/// next line; `:2,2j` typed two equal ones and is a no-op — vim), the
+/// command text that follows the range, and the pattern of the LAST search
+/// address in the range (if any) — vim runs it through `searchit`, so `@/`
+/// and the active search are armed even when the search is just a range
+/// bound (`:1,/pat/d`).
+type ParsedRange<'a> = (
+    Option<(usize, usize)>,
+    usize,
+    &'a str,
+    Option<String>,
+);
 
 /// Command-line input buffer + per-prompt history.
 #[derive(Default)]
@@ -1407,7 +1415,7 @@ impl VimState {
         }
         // the range prefix is parsed off before command dispatch; `None`
         // means "no range typed" — commands then apply their own default
-        let (range, addr_count, line) = match Self::parse_range(self, ctx, line) {
+        let (range, addr_count, line, range_search) = match Self::parse_range(self, ctx, line) {
             Ok(parsed) => parsed,
             Err(message) => {
                 ctx.host.status_message(&message);
@@ -1415,6 +1423,13 @@ impl VimState {
                 return;
             }
         };
+        // vim runs a range search address through `searchit`, so it becomes
+        // the active search even when it is only a range bound: `@/` is
+        // written and a later `n` continues it (`:1,/pat/d` then `n`).
+        if let Some(pattern) = range_search {
+            self.search.pattern = Some(pattern.clone());
+            self.regs().store_search(pattern);
+        }
         let line = line.trim();
         // `::` (the second colon) and `:5:` (address + second colon): vim treats
         // the second `:` as an empty command — silently a no-op; with an address
@@ -2602,12 +2617,18 @@ impl VimState {
         ctx: &Ctx,
         line: &'a str,
     ) -> Result<ParsedRange<'a>, String> {
+        /// A resolved range address: the line plus, when the address part
+        /// ended in a search (`/pat/`, `\?`), the pattern it searched for.
+        struct Addr {
+            line: usize,
+            pattern: Option<String>,
+        }
         fn base_line(
             spec: &str,
             anchor: Option<usize>,
             vim: &VimState,
             ctx: &Ctx,
-        ) -> Result<usize, String> {
+        ) -> Result<Addr, String> {
             // One address part folds LEFT TO RIGHT over concatenated
             // segments: vim's get_address loops `while (*cmd=='/'||*cmd=='?')`
             // after a number (ex_docmd.c), so `2/foo/` is TWO addresses in
@@ -2687,6 +2708,7 @@ impl VimState {
                 };
             let mut rest = spec;
             let mut current: Option<usize> = None;
+            let mut pattern: Option<String> = None;
             loop {
                 rest = rest.trim_start();
                 let Some(c) = rest.chars().next() else { break };
@@ -2806,6 +2828,7 @@ impl VimState {
                     }
                     let from = current.or(anchor).unwrap_or(cursor_line);
                     current = Some(search_line(&inner, backward, from)?);
+                    pattern = Some(inner.clone());
                     rest = &rest[consumed..];
                     continue;
                 }
@@ -2821,7 +2844,10 @@ impl VimState {
                 }
                 return Err("E16: Invalid range".to_owned());
             }
-            Ok(current.unwrap_or(cursor_line))
+            Ok(Addr {
+                line: current.unwrap_or(cursor_line),
+                pattern,
+            })
         }
         fn with_offset(base: usize, spec: &str) -> Result<usize, String> {
             // Offset tokens accumulate after the base. A sign DIRECTLY
@@ -2926,17 +2952,20 @@ impl VimState {
         let (range_part, rest) = line.split_at(range_end);
         if range_part.is_empty() {
             // no prefix: the command applies its own default
-            return Ok((None, 0, line));
+            return Ok((None, 0, line, None));
         }
         if range_part.trim_end() == "%" {
             let last = ctx.buf.last_line();
-            return Ok((Some((0, last)), 1, rest.trim_start()));
+            return Ok((Some((0, last)), 1, rest.trim_start(), None));
         }
         let last = ctx.buf.last_line();
         let _cursor_line = ctx.buf.offset_to_line(vim.cursor.offset);
         // vim keeps only the LAST TWO addresses of a multi-address range
         // (9.1 probe: `:1,2,3d` on ['a','b','c','d'] deletes lines 2-3).
         let mut addresses: Vec<usize> = Vec::new();
+        // the pattern of the LAST search address in the range, reported so
+        // the caller can arm `@/` and `n` like vim's range `searchit`
+        let mut last_search_pattern: Option<String> = None;
         for part in range_part.split([',', ';']) {
             let part = part.trim();
             // An EMPTY address defaults to the cursor line, on either side
@@ -2960,10 +2989,11 @@ impl VimState {
             // (`:2,/pat/d` searches from line 2, not the cursor — vim's
             // get_address "When search follows another address, start from
             // there")
-            let value = with_offset(
-                base_line(base_str, addresses.last().copied(), vim, ctx)?,
-                off_str,
-            )?;
+            let addr = base_line(base_str, addresses.last().copied(), vim, ctx)?;
+            if addr.pattern.is_some() {
+                last_search_pattern = addr.pattern.clone();
+            }
+            let value = with_offset(addr.line, off_str)?;
             // An out-of-buffer address is legal at parse time: the BARE
             // address parks on the last line silently (vim 9.1 probes: bare
             // `:4`/`:99999999` on a 3-line file → line 3, no message — the
@@ -2973,7 +3003,12 @@ impl VimState {
         }
         match addresses.as_slice() {
             [] => Err("E16: Invalid range".to_owned()),
-            [only] => Ok((Some((*only, *only)), 1usize, rest.trim_start())),
+            [only] => Ok((
+                Some((*only, *only)),
+                1usize,
+                rest.trim_start(),
+                last_search_pattern,
+            )),
             _ => {
                 let (a, b) = (
                     addresses[addresses.len() - 2],
@@ -2988,7 +3023,12 @@ impl VimState {
                 if a > b {
                     return Err(format!("E493: Backwards range given: {line}"));
                 }
-                Ok((Some((a, b)), addresses.len(), rest.trim_start()))
+                Ok((
+                    Some((a, b)),
+                    addresses.len(),
+                    rest.trim_start(),
+                    last_search_pattern,
+                ))
             }
         }
     }

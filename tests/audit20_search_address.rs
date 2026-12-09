@@ -57,3 +57,19 @@ fn escaped_delimiter_in_unterminated_address_is_part_of_the_pattern() {
         f.text()
     );
 }
+
+/// A CLOSED search address used as a range bound still arms the search
+/// (vim runs every range search through `searchit`): after `:1,/bar/d`, `@/`
+/// is `bar` and `n` continues it.
+#[test]
+fn closed_search_range_bounds_arm_the_search() {
+    let mut f = Fixture::new("xx\nbar\nbaz\n");
+    ex(&mut f, "1,/bar/d");
+    assert_eq!(f.text(), "baz\n");
+    ex(&mut f, "put /");
+    assert_eq!(
+        f.text(),
+        "baz\nbar\n",
+        "vim 9.1: :1,/bar/d leaves @/ = bar (the range ran the search)"
+    );
+}
