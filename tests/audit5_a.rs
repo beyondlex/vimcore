@@ -193,18 +193,38 @@ fn r_flag_reuses_last_search_pattern() {
 // matches within a line → E486, the command is dead.
 //
 // Repro: ['l1','l2','l3'], `:%s/\n//`.
-// vim 9.1: 'l1l2l3' (same shape as test_substitute.vim Test_substitute_join).
-// Engine: E486: Pattern not found: \n, all three lines unchanged.
-// oracle: u8 = l1l2l3~''.
+// vim 9.1: ONE line 'l1l2l3' with NO trailing newline (the buffer text is
+//   "l1l2l3"; `:w` re-adds the terminator via 'fixendofline', which is what an
+//   earlier file-roundtrip probe misread as a trailing newline in the buffer).
+// Engine (pre-fix): E486: Pattern not found: \n, all three lines unchanged.
 #[test]
 fn substitute_newline_pattern_joins_lines() {
     let mut f = Fixture::new("l1\nl2\nl3\n");
     ex(&mut f, "%s/\\n//");
     assert_eq!(
         f.text(),
-        "l1l2l3\n",
-        "vim 9.1: :%s/\\n// joins the whole range into one line"
+        "l1l2l3",
+        "vim 9.1: :%s/\\n// joins the range into one newline-less line"
     );
+}
+
+/// `\n` as the whole pattern replaces EVERY line terminator in the range,
+/// the last line's included (vim's do_sub joins on virtual-text lines, so a
+/// `noeol` final line is not special): `%s/\n/X/` on `a\nb` (no final EOL)
+/// gives `aXbX`, and a one-line range replaces its single terminator.
+#[test]
+fn substitute_newline_pattern_replaces_every_terminator() {
+    let mut a = Fixture::new("a\nb");
+    ex(&mut a, "%s/\\n/X/");
+    assert_eq!(a.text(), "aXbX", "vim 9.1: the noeol last line gains X too");
+
+    let mut b = Fixture::new("a\n");
+    ex(&mut b, "s/\\n/X/");
+    assert_eq!(b.text(), "aX", "vim 9.1: one-line :s/\\n/X/ removes the break");
+
+    let mut c = Fixture::new("a\nb\n");
+    ex(&mut c, "2s/\\n/X/");
+    assert_eq!(c.text(), "a\nbX", "vim 9.1: the last line's terminator too");
 }
 
 // ---------------------------------------------------------------- 7 (P1)

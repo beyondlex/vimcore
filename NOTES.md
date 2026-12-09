@@ -3352,6 +3352,14 @@ for oracle evidence, then changed the engine.
     the `save()` hook records the range drop in its section, "vim's
     `:[range]w` writes part of the file"). vim writes the range to the named
     file.
+20. **A CLOSED search range (`:1,/pat/d`, `:/pat/` as a bare address) does not
+    arm `@/` / the active search**: vim runs every range search address
+    through `searchit`, writing `@/` and making a later `n` continue it (9.1:
+    `:1,/bar/d` leaves `@/` = `bar`). The engine resolves closed search
+    addresses inside `parse_range`, which is read-only over the state, so the
+    pattern only influences the computed line; the UNTERMINATED form
+    (`:/bar`, no closing delimiter) DOES arm it. Planning to thread the last
+    search pattern out of `ParsedRange` in a later pass.
 
 ## 6. Performance notes
 

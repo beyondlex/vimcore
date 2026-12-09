@@ -582,41 +582,45 @@ impl VimState {
         } else {
             pattern.to_owned()
         };
-        // `\n` as the WHOLE pattern is do_sub's special-cased JOIN
-        // (ex_cmds.c: the break between range lines is what matches;
-        // test_substitute Test_substitute_join). In-line `\n` can never
-        // match in the engine's line-at-a-time loop, so the old path E486'd
-        // the whole command (audit5 A-3). The replacement is spliced in at
-        // every removed break; vim reports "N fewer lines" for this shape.
+        // A pattern that is EXACTLY `\n` matches the line BREAKS, which the
+        // line-at-a-time loop below can never see. vim's do_sub joins the
+        // range's lines and splices the replacement in at every break
+        // (`test_substitute Test_substitute_join`), and the LAST line gets a
+        // replaced terminator too: buffers are virtual-text based and every
+        // line ends in a newline internally, even a `noeol` last one — so a
+        // one-line range replaces its single terminator, `%s/\n//` still
+        // leaves one (the final line's), and a noeol last line gains the
+        // replacement after its text (9.1 oracle: `a\nb` → `aXbX`).
         // (Replacement vim-specials `&`/`~`/`\u` ride along raw here — the
         // join path never had a per-match expansion.)
         if pattern == "\\n" {
             let (first_line, last_line) = range;
-            if first_line == last_line {
-                if !flags.contains('e') {
-                    self.report_error(ctx, &format!("E486: Pattern not found: {pattern}"));
-                }
-                return true;
-            }
             let mut joined = String::new();
             for line_no in first_line..=last_line {
-                if line_no > first_line {
-                    joined.push_str(&replacement_raw);
-                }
                 joined.push_str(&ctx.buf.line_content(line_no));
+                joined.push('\n');
             }
+            // the trailing newline closes the final line; replace the
+            // replacement there too unless the range ends in a real
+            // terminator and the substitution is a plain delete
+            joined = joined.replace("\n", &replacement_raw);
+            // the edit range is the range's lines plus their trailing break:
+            // `line_end` stops BEFORE that byte, so take the newline too
+            let start = ctx.buf.line_start(first_line);
+            let end = (ctx.buf.line_end(last_line) + 1).min(ctx.buf.len());
+            let removed = last_line - first_line;
             self.cmdline.last_substitute = Some(line.to_owned());
             self.cmdline.last_substitute_pattern = Some(pattern.clone());
             self.cmdline.last_replacement = Some(replacement_raw.clone());
             self.begin_edit();
-            let start = ctx.buf.line_start(first_line);
-            let end = ctx.buf.line_end(last_line);
             self.edit_replace(ctx, start..end, &joined);
             self.end_edit(ctx);
             self.cursor.offset = ctx.buf.first_non_blank(first_line);
             self.cursor.desired_col = None;
-            ctx.host
-                .status_message(&format!("{} fewer lines", last_line - first_line));
+            if removed > 0 {
+                ctx.host
+                    .status_message(&format!("{removed} fewer lines"));
+            }
             self.bump(ctx);
             ctx.host.changed();
             self.commit_change_record();
