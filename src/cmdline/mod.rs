@@ -238,6 +238,24 @@ impl Cmdline {
     }
 }
 
+#[cfg(test)]
+mod scan_unescaped_tests {
+    use super::VimState;
+
+    #[test]
+    fn reports_the_shortest_unescaped_terminator_including_it() {
+        assert_eq!(VimState::scan_unescaped("ab/cd", '/'), Some(3));
+        // a backslash quotes the next char, so `\/` is not a terminator
+        assert_eq!(VimState::scan_unescaped("a\\/b/c", '/'), Some(5));
+        // a trailing escape quotes nothing, and there is no terminator left
+        assert_eq!(VimState::scan_unescaped("a\\/", '/'), None);
+        assert_eq!(VimState::scan_unescaped("", '/'), None);
+        // multibyte before the delimiter: the length is in BYTES
+        assert_eq!(VimState::scan_unescaped("中/尾", '/'), Some(4));
+        assert_eq!(VimState::scan_unescaped("a?b", '?'), Some(2));
+    }
+}
+
 /// The literal byte `<C-v>` inserts for a key (`:h c_CTRL-V` quotes "the
 /// next non-digit key literally"): printable chars and space/tab as
 /// themselves, the common named keys as their control bytes.
@@ -385,22 +403,33 @@ impl VimState {
         c.is_ascii_digit() || matches!(c, '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ')
     }
 
+    /// Byte length of the shortest prefix of `rest` ending at an UNESCAPED
+    /// `term`, including the delimiter itself; `None` when no unescaped
+    /// delimiter exists. `\` always quotes the following char, so `a\/b`
+    /// scans past the escaped slash. Every Ex address/search scanner —
+    /// `parse_range`, `split_address_offsets`, `split_command_bar`,
+    /// `split_escaped_fields` and the unterminated-address probe — used to
+    /// re-implement this loop (with slightly different edge handling); one
+    /// definition keeps them in lockstep with vim's `get_address` scan.
+    pub(super) fn scan_unescaped(rest: &str, term: char) -> Option<usize> {
+        let mut chars = rest.char_indices();
+        while let Some((i, c)) = chars.next() {
+            if c == '\\' {
+                chars.next();
+            } else if c == term {
+                return Some(i + term.len_utf8());
+            }
+        }
+        None
+    }
+
     /// Whether the bytes after the opening `/` or `?` of an Ex search
     /// address contain that delimiter UNESCAPED. If they do not, the address
     /// is unterminated and the WHOLE rest of the line is the pattern (vim's
     /// `get_address` scan); `:/a\/b` is therefore the pattern `a\/b`, not a
     /// closed `a\` followed by a bogus `b`.
     fn search_address_is_terminated(rest: &str, term: char) -> bool {
-        let mut chars = rest.chars();
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                // consume the escaped byte so `\/` never closes the address
-                chars.next();
-            } else if c == term {
-                return true;
-            }
-        }
-        false
+        Self::scan_unescaped(rest, term).is_some()
     }
 
     pub(crate) fn begin_cmdline(&mut self, prompt: char) {
@@ -2261,8 +2290,7 @@ impl VimState {
                 }
                 let mut count = 0usize;
                 let mut i = 0usize;
-                let bytes = after.as_bytes();
-                while i < bytes.len() {
+                while i < after.len() {
                     let c = after[i..].chars().next().unwrap();
                     if c == '\\' {
                         i += 1 + after[i + 1..].chars().next().map_or(0, char::len_utf8);
@@ -2294,15 +2322,14 @@ impl VimState {
         }
         let mut i = 0usize;
         while i < after.len() {
-            let c = after[i..].chars().next().unwrap();
-            if c == '\\' {
+            if after[i..].starts_with('\\') {
                 i += 1 + after[i + 1..].chars().next().map_or(0, char::len_utf8);
                 continue;
             }
-            if c == '|' {
+            if after[i..].starts_with('|') {
                 return Some(word_end + i);
             }
-            i += c.len_utf8();
+            i += after[i..].chars().next().map_or(1, char::len_utf8);
         }
         None
     }
@@ -2323,22 +2350,12 @@ impl VimState {
                 return part.split_at((1 + name_len).min(part.len()));
             }
             Some((_, c)) if c == '/' || c == '?' => {
-                let term = c;
-                let mut i = term.len_utf8();
-                while i < part.len() {
-                    let d = part[i..].chars().next().unwrap();
-                    i += d.len_utf8();
-                    if d == '\\' {
-                        if let Some(n) = part[i..].chars().next() {
-                            i += n.len_utf8();
-                        }
-                        continue;
-                    }
-                    if d == term {
-                        break;
-                    }
-                }
-                return part.split_at(i.min(part.len()));
+                // the closed `/pat/` prefix (or the whole rest when the
+                // pattern is unterminated, like vim's open address form)
+                let consumed = Self::scan_unescaped(&part[1..], c)
+                    .map(|n| 1 + n)
+                    .unwrap_or(part.len());
+                return part.split_at(consumed);
             }
             _ => {}
         }
@@ -2781,29 +2798,13 @@ impl VimState {
                         (backward, true, 2)
                     } else {
                         let backward = c == '?';
-                        let term = c;
-                        let mut i = term.len_utf8();
-                        // did the scan end on a real closing delimiter, or
-                        // run out of line? `:$/foo\/`'s trailing `\/` is an
-                        // ESCAPED slash that belongs to the pattern — the
-                        // old unconditional `ends_with(term)` truncate turned
-                        // it into `foo\` and the regex compile failed
-                        let mut closed = false;
-                        while i < rest.len() {
-                            let d = rest[i..].chars().next().unwrap();
-                            i += d.len_utf8();
-                            if d == '\\' {
-                                if let Some(n) = rest[i..].chars().next() {
-                                    i += n.len_utf8();
-                                }
-                                continue;
-                            }
-                            if d == term {
-                                closed = true;
-                                break;
-                            }
-                        }
-                        (backward, closed, i.min(rest.len()))
+                        // `:$/foo\/`'s trailing `\/` is an ESCAPED slash in
+                        // the pattern, so Some = a real closing delimiter and
+                        // None = the pattern runs to end of line.
+                        let closed_at = VimState::scan_unescaped(&rest[1..], c);
+                        let closed = closed_at.is_some();
+                        let consumed = closed_at.map(|n| 1 + n).unwrap_or(rest.len());
+                        (backward, closed, consumed)
                     };
                     let mut inner = if reuse {
                         String::new()
@@ -2924,21 +2925,11 @@ impl VimState {
             // unescaped terminator (or end of line — vim allows the open
             // form `:/pat d`) — audit F2
             if c == '/' || c == '?' {
-                i += 1;
-                while i < line.len() {
-                    let d = line[i..].chars().next().unwrap();
-                    i += d.len_utf8();
-                    if d == '\\' {
-                        if let Some(n) = line[i..].chars().next() {
-                            i += n.len_utf8();
-                        }
-                        continue;
-                    }
-                    if d == c {
-                        break;
-                    }
-                }
-                range_end = i.min(line.len());
+                let consumed = Self::scan_unescaped(&line[i + 1..], c)
+                    .map(|n| 1 + n)
+                    .unwrap_or(line.len() - i);
+                i += consumed;
+                range_end = i;
                 continue;
             }
             // `\` + one char is the REUSE-address family (`\/`, `\?`, `\&` =

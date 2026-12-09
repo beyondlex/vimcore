@@ -227,20 +227,12 @@ impl VimState {
     /// splits at the escaped slash.
     fn split_escaped_fields(rest: &str, sep: char) -> Vec<&str> {
         let mut pieces = Vec::new();
-        let mut start = 0usize;
-        let mut chars = rest.char_indices();
-        while let Some((i, c)) = chars.next() {
-            if c == '\\' {
-                // the escape AND the next char stay verbatim in the piece
-                chars.next();
-                continue;
-            }
-            if c == sep {
-                pieces.push(&rest[start..i]);
-                start = i + sep.len_utf8();
-            }
+        let mut rest = rest;
+        while let Some(end) = Self::scan_unescaped(rest, sep) {
+            pieces.push(&rest[..end - sep.len_utf8()]);
+            rest = &rest[end..];
         }
-        pieces.push(&rest[start..]);
+        pieces.push(rest);
         pieces
     }
 
