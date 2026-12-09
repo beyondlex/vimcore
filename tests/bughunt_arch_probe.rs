@@ -567,10 +567,11 @@ fn arch_count_visual_leaves_no_selection() {
 /// `src/cmdline/mod.rs`, so the whole family reports
 /// `E492: Not an editor command`. vim installs them from the command line.
 ///
-/// FLAGGED FOR REVIEW, not asserted as a bug: NOTES divergence #12 documents
-/// `:g`/`:normal`/functions/autocmd as the deliberate E492 set, and
-/// `:map`/`:abbrev` are NOT in it; NOTES:2213 even discusses `:map j gj` as if
-/// the verb existed. Either the ledger gains an entry or the verbs get built.
+/// Not asserted as a bug: NOTES divergence #80 (the numbering moved as the
+/// ledger grew; the earlier `#12` reference here was stale) records the
+/// `:map`/`:noremap`/`:unmap`/`:abbrev` family as a deliberate E492 set — the
+/// engine owns no user-mapping store at runtime. Built-in host mappings come
+/// from the rc file, not from this verb.
 ///
 /// oracle (buffer `aa\nbb\ncc\n`, cursor 1,1, keys `jjQ` after the definition):
 ///   a1 `:map Q x`     -> `["aa","bb","c"]` (Q fired as `x`, reg `"` = `c`)

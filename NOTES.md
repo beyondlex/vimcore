@@ -16,6 +16,28 @@ the other rounds use the commit of the corresponding round). This file
 keeps a summary section per round (round / findings / fixes / key
 points); the per-item evidence lives in git history.
 
+## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #7 (2026-12-10, solo audit + refactor pass)
+
+Every semantic change below is pinned against `/usr/bin/vim` 9.1 (the
+`-s` typeahead channel, `-c normal!` where the byte channel mattered):
+
+1. A `|` command chain and an `:@reg` line list stop at the first failing
+   command (vim's `do_cmdline`). `:%s/zzz/y/|1d`, `:d 3x|1d`, `:foo|1d`
+   and a register holding `foo\n1d\n` now leave the buffer alone; a clean
+   head still runs the tail. Pins: `tests/review_regressions.rs`,
+   `tests/audit6_a.rs`.
+2. `:b`/`:b1` re-select the current buffer, `:b2` is E86, `:b0` E939 and
+   `:b foo` E94; `:n`/`:N` route through `cycle_buffer` and report E163
+   when the host has nothing else. The `VimHost` buffer-list defaults now
+   return `false` (a single-buffer host has nowhere to switch).
+3. `:normal`/`:exe` no longer swallow the rest of the line at a `|`
+   (`:normal! dd|1d` runs both, like vim); `:g`/`:v` still do.
+
+Refactors (no behaviour change): one escape-aware delimiter scan
+(`VimState::scan_unescaped`) backs every Ex address/search scanner, and
+`:set`'s per-token grammar moved out of `ex_set` into
+`apply_set_token` + query/modifiable helpers.
+
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #6 (2026-12-09, parallel audits + self-audit)
 
 Fixes, each oracle-pinned (9.1 `-es` scripts + `feedkeys(..., 'x')` where
@@ -703,20 +725,12 @@ Fixes (A-1…A-6 + the insert-indent group, all verified against 9.1):
   characters are key events (`type_text` in prompt state feeds itself back
   into feed).
 
-### Divergence changes
-
-- Divergence #12's roster now also lists `:copy`/`:move` (the whole
-  `:t`/`:co`/`:m` family is not implemented and falls through to E492),
-  pointing at the red probes.
-
 ### Open items (scoped out of this round, not fixed)
 
-- The whole `:copy`/`:move` family: the red probes
-  `copy_command_missing`/`move_command_missing`/
-  `move_cursor_lands_on_moved_line_first_non_blank` in `tests/audit6_a.rs`
-  already carry the complete oracle matrix
-  (`:2m0`→`[b,a,c,d]`, `:2t0`→`[b,a,b,c,d]`, `:1m2` cursor landing on the
-  first non-blank of the moved line); implementing it turns them green.
+- (`:copy`/`:move` were an open item in this earlier round; they are
+  implemented by `ex_copymove` and pinned by the `copy_command`/
+  `move_command`/`move_cursor_lands_on_moved_line_first_non_blank` tests —
+  see divergence #12.)
 - `:<C-h>d` (backspace on an empty command line): the `-s` channel and
   expect PTY give **contradictory** vim results (one rings the bell and
   rejects, the other eats the following characters); not characterized
