@@ -4576,19 +4576,7 @@ impl VimState {
         // spaced form onto the name up front so one query path serves all
         // three spellings; the old parser belled on `ts ?` and dropped the
         // rest of the line.
-        let mut tokens: Vec<String> = Vec::new();
-        for tok in args.split_whitespace() {
-            if tok == "?" {
-                match tokens.last_mut() {
-                    // fold onto the preceding bare name (`ts ?` → `ts?`);
-                    // a stray `?` with no name before it stays a stray
-                    Some(prev) if !prev.ends_with('?') => prev.push('?'),
-                    _ => tokens.push(tok.to_owned()),
-                }
-            } else {
-                tokens.push(tok.to_owned());
-            }
-        }
+        let tokens = Self::fold_set_query_words(args);
         for arg in &tokens {
             let arg = arg.as_str();
             // a `"` starts a comment to end of line (vim: `:set ts=4 " note`
@@ -4601,147 +4589,28 @@ impl VimState {
             // ride the generic table below — serve `ma`/`noma`/`invma`/`ma?`
             // here and let everything else fall through.
             if let Some(what) = Self::parse_modifiable_arg(arg) {
-                match what {
-                    ModifiableArg::Query => ctx.host.status_message(if self.modifiable {
-                        "modifiable"
-                    } else {
-                        "nomodifiable"
-                    }),
-                    ModifiableArg::Set(on) => self.set_modifiable(on),
-                    ModifiableArg::Toggle => self.set_modifiable(!self.modifiable),
-                    ModifiableArg::Reset => self.set_modifiable(true),
-                }
+                self.apply_modifiable_arg(ctx, what);
                 applied = true;
                 continue;
             }
             // `name?` is a query: report and move on, values untouched. An
-            // unknown name gets vim's E518 like every other misspelling —
-            // the old bare bell left the user guessing (audit H1).
-            if let Some(name) = arg.strip_suffix('?') {
-                match self.options.describe(name) {
-                    Some(text) => ctx.host.status_message(&text),
-                    None => {
-                        self.report_error(ctx, &format!("E518: Unknown option: {arg}"));
-                        return;
-                    }
+            // unknown name gets vim's E518 like every other misspelling.
+            if let Some(stem) = arg.strip_suffix('?') {
+                // a `?` query does not count as "applied" (vim keeps the
+                // previous 'hlsearch' preview for a pure listing)
+                self.report_set_query(ctx, stem, arg);
+                if self.ex_error {
+                    return;
                 }
                 continue;
             }
-            let search_rule = arg
-                .trim_end_matches(['!', '?', '='])
-                .split('=')
-                .next()
-                .map(|n| {
-                    // both negation spellings ride the search-rule cache
-                    // drop (`:set invic` must re-render highlights like
-                    // `:set noic`)
-                    let n = n
-                        .strip_prefix("no")
-                        .or_else(|| n.strip_prefix("inv"))
-                        .unwrap_or(n);
-                    // vim's real spellings only: `ic`(ignorecase),
-                    // `scs`(smartcase), `hls`(hlsearch). The old list had a
-                    // phantom `isc` and missed `scs`, so `:set scs` changed
-                    // the matching rule without dropping the highlight cache.
-                    matches!(
-                        n,
-                        "ic" | "ignorecase" | "scs" | "smartcase" | "hls" | "hlsearch"
-                    )
-                })
-                .unwrap_or(false);
-            let ok = if let Some(name) = arg.strip_suffix('!') {
-                match self.options.bool_option(name) {
-                    Some(current) => self.options.set_boolean(name, !current),
-                    None => false,
+            match self.apply_set_token(ctx, arg) {
+                Ok(None) => {}
+                Ok(Some(changed_search_rule)) => {
+                    applied = true;
+                    search_rules_changed |= changed_search_rule;
                 }
-            } else if let Some(name) = arg.strip_prefix("inv") {
-                // `:set inv{name}` is the toggle's prefix spelling
-                // (`:h :set inv` — audit H1; it used to E518). Only a REAL
-                // boolean option answers: `invts` must stay unknown, so the
-                // prefix is probed through bool_option, not stripped blindly.
-                match self.options.bool_option(name) {
-                    Some(current) => self.options.set_boolean(name, !current),
-                    None => false,
-                }
-            } else if let Some(name) = arg.strip_prefix("no") {
-                self.options.set_boolean(name, false)
-            } else if let Some((name, op, operand)) = crate::options::split_set_operator(arg) {
-                // `ts+=4` / `ts-=2` / `ts^=8` — option.c do_set's operator
-                // forms; the rc parser routes the same shapes into
-                // [`Setting::Arithmetic`]. An unknown name falls to `false`
-                // and takes the shared E518 with the FULL arg quoted (the
-                // same quoting rule the plain `=` miss has).
-                if self.options.is_value_option(name) || self.options.bool_option(name).is_some() {
-                    match self.options.apply_set_operator(name, op, operand, arg) {
-                        Ok(()) => true,
-                        // the option-specific message (E474 boolean / E521
-                        // bad operand / E487 negative result), quoting the
-                        // whole argument like vim
-                        Err(message) => {
-                            self.report_error(ctx, &message);
-                            return;
-                        }
-                    }
-                } else {
-                    false
-                }
-            } else if let Some((name, value)) = arg.split_once('=') {
-                // a KNOWN numeric option with a bad value reports vim's
-                // option-specific error (E521 bad syntax / E487 negative or
-                // zero / E474 past the ceiling) from `set_value` itself;
-                // E518 below stays reserved for unknown names. `set_value`
-                // owns the whole grammar (sign + digits, whole string), so
-                // there is no separate pre-check here — that pre-check used
-                // `parse::<usize>`, which wrongly accepted `+4` and misread
-                // `-1` as bad syntax instead of E487.
-                if self.options.is_value_option(name) {
-                    match self.options.set_value(name, value) {
-                        Ok(()) => true,
-                        // the option-specific message (E521/E487/E474);
-                        // unknown names take the shared E518 arm below with
-                        // the full `arg` quoted (vim: E518 quotes `foo=1`)
-                        Err(message) => {
-                            self.report_error(ctx, &message);
-                            return;
-                        }
-                    }
-                } else {
-                    false
-                }
-            } else if let Some(name) = arg
-                .strip_suffix("&vim")
-                .or_else(|| arg.strip_suffix("&vi"))
-                .or_else(|| arg.strip_suffix('&'))
-            {
-                // `:set ts&` (and `ts&vim`/`ts&vi`) resets to the option's
-                // default (vim 9.1 probes: ts=2, `set ts&` → default);
-                // booleans reset through their own defaults (audit H1 —
-                // `:set ic&` used to E518)
-                self.options.reset_value(name) || self.options.reset_boolean(name)
-            } else if self.options.is_value_option(arg) {
-                // `:set ts` (no value, no ?) is a QUERY for numeric options
-                // in vim; the old parser treated it as a boolean set and
-                // belled
-                match self.options.describe(arg) {
-                    Some(text) => ctx.host.status_message(&text),
-                    None => {
-                        ctx.host.bell();
-                        return;
-                    }
-                }
-                continue;
-            } else {
-                self.options.set_boolean(arg, true)
-            };
-            if !ok {
-                // vim's message channel, not a bare bell (9.1: `:set foo` →
-                // "E518: Unknown option: foo" and nothing after it runs)
-                self.report_error(ctx, &format!("E518: Unknown option: {arg}"));
-                return;
-            }
-            applied = true;
-            if search_rule {
-                search_rules_changed = true;
+                Err(()) => return,
             }
         }
         // search options (ic/isd/…) change how the next scan must run: drop
@@ -4765,6 +4634,162 @@ impl VimState {
                     ctx.host.set_search_highlights(&[], None);
                 }
             }
+        }
+    }
+
+    /// `:set` argument tokenizing: split on whitespace, but fold a spaced
+    /// question mark onto the preceding name (`:set ts ?` reads as `ts?`,
+    /// like vim — 9.1 probe). A stray `?` with no name before it stays its
+    /// own token so the unknown-option path reports it.
+    fn fold_set_query_words(args: &str) -> Vec<String> {
+        let mut tokens: Vec<String> = Vec::new();
+        for tok in args.split_whitespace() {
+            if tok == "?" {
+                match tokens.last_mut() {
+                    Some(prev) if !prev.ends_with('?') => prev.push('?'),
+                    _ => tokens.push(tok.to_owned()),
+                }
+            } else {
+                tokens.push(tok.to_owned());
+            }
+        }
+        tokens
+    }
+
+    /// One `:set` token. `Ok(None)` = handled (query or reset) without
+    /// changing an option; `Ok(Some(changed))` = applied (and whether the
+    /// search-matching rules changed); `Err(())` = an error was already
+    /// reported and the rest of the line must not run.
+    fn apply_set_token(&mut self, ctx: &mut Ctx, arg: &str) -> Result<Option<bool>, ()> {
+        // both negation spellings ride the search-rule cache drop (`:set
+        // invic` must re-render highlights like `:set noic`). Only vim's
+        // real spellings count; the old list had a phantom `isc` and missed
+        // `scs`, so `:set scs` changed the matching rule silently.
+        let name = arg
+            .trim_end_matches(['!', '?', '='])
+            .split('=')
+            .next()
+            .unwrap_or(arg);
+        let name = name
+            .strip_prefix("no")
+            .or_else(|| name.strip_prefix("inv"))
+            .unwrap_or(name);
+        let search_rule = matches!(
+            name,
+            "ic" | "ignorecase" | "scs" | "smartcase" | "hls" | "hlsearch"
+        );
+        if let Some(name) = arg.strip_suffix('!') {
+            return match self.options.bool_option(name) {
+                Some(current) if self.options.set_boolean(name, !current) => Ok(Some(search_rule)),
+                // `:set ts!` / `:set foo!`: not a toggleable boolean →
+                // vim's E518, quoting the typed token
+                _ => Err(self.unknown_set_option(ctx, arg)),
+            };
+        }
+        if let Some(name) = arg.strip_prefix("inv") {
+            // `:set inv{name}` is the toggle's prefix spelling (`:h :set
+            // inv`). Only a REAL boolean answers: `invts` stays unknown, so
+            // the prefix is probed through bool_option, not stripped blindly.
+            return match self.options.bool_option(name) {
+                Some(current) if self.options.set_boolean(name, !current) => Ok(Some(search_rule)),
+                _ => Err(self.unknown_set_option(ctx, arg)),
+            };
+        }
+        if let Some(name) = arg.strip_prefix("no") {
+            return if self.options.set_boolean(name, false) {
+                Ok(Some(search_rule))
+            } else {
+                Err(self.unknown_set_option(ctx, arg))
+            };
+        }
+        if let Some((name, op, operand)) = crate::options::split_set_operator(arg) {
+            // `ts+=4` / `ts-=2` / `ts^=8` — option.c do_set's operator forms;
+            // the rc parser routes the same shapes into
+            // [`crate::config::Setting::Arithmetic`]. An unknown name falls
+            // to the shared E518 below with the FULL arg quoted.
+            if self.options.is_value_option(name) || self.options.bool_option(name).is_some() {
+                return match self.options.apply_set_operator(name, op, operand, arg) {
+                    Ok(()) => Ok(Some(search_rule)),
+                    Err(message) => {
+                        self.report_error(ctx, &message);
+                        Err(())
+                    }
+                };
+            }
+            return Err(self.unknown_set_option(ctx, arg));
+        }
+        if let Some((name, value)) = arg.split_once('=') {
+            // A KNOWN numeric option with a bad value reports vim's
+            // option-specific error (E521 bad syntax / E487 negative or zero
+            // / E474 past the ceiling) from `set_value`; E518 stays reserved
+            // for unknown names. `set_value` owns the whole grammar (sign +
+            // digits, whole string).
+            if self.options.is_value_option(name) {
+                return match self.options.set_value(name, value) {
+                    Ok(()) => Ok(Some(search_rule)),
+                    Err(message) => {
+                        self.report_error(ctx, &message);
+                        Err(())
+                    }
+                };
+            }
+            return Err(self.unknown_set_option(ctx, arg));
+        }
+        if let Some(name) = arg
+            .strip_suffix("&vim")
+            .or_else(|| arg.strip_suffix("&vi"))
+            .or_else(|| arg.strip_suffix('&'))
+        {
+            // `:set ts&` (and `ts&vim`/`ts&vi`) resets to the option's
+            // default; booleans reset through their own defaults (`:set ic&`
+            // used to E518).
+            return Ok(
+                (self.options.reset_value(name) || self.options.reset_boolean(name))
+                    .then_some(search_rule),
+            );
+        }
+        if self.options.is_value_option(arg) {
+            // `:set ts` (no value, no `?`) QUERIES a numeric option in vim.
+            self.report_set_query(ctx, arg, arg);
+            return Ok(None);
+        }
+        if self.options.set_boolean(arg, true) {
+            return Ok(Some(search_rule));
+        }
+        Err(self.unknown_set_option(ctx, arg))
+    }
+
+    /// `:set {name}?` — report the live value, or E518 quoting `typed` for an
+    /// unknown name. `name` is the stem `describe` resolves (`noic?` queries
+    /// as `noic`).
+    fn report_set_query(&mut self, ctx: &mut Ctx, name: &str, typed: &str) {
+        // `describe` resolves the `no`/`?` prefixes itself; the unknown arm
+        // quotes the WHOLE typed token like vim (`E518: Unknown option:
+        // nofoo?`, not the stripped `nofoo`).
+        match self.options.describe(name) {
+            Some(text) => ctx.host.status_message(&text),
+            None => self.unknown_set_option(ctx, typed),
+        }
+    }
+
+    /// vim's `E518: Unknown option: {arg}`, reported on the message channel
+    /// so the rest of the `:set` line does not run.
+    fn unknown_set_option(&mut self, ctx: &mut Ctx, arg: &str) {
+        self.report_error(ctx, &format!("E518: Unknown option: {arg}"));
+    }
+
+    /// `'modifiable'` lives on the engine, not in [`crate::options::Options`],
+    /// so `:set` serves its `ma`/`noma`/`invma`/`ma?`/`ma&` grammar here.
+    fn apply_modifiable_arg(&mut self, ctx: &mut Ctx, what: ModifiableArg) {
+        match what {
+            ModifiableArg::Query => ctx.host.status_message(if self.modifiable {
+                "modifiable"
+            } else {
+                "nomodifiable"
+            }),
+            ModifiableArg::Set(on) => self.set_modifiable(on),
+            ModifiableArg::Toggle => self.set_modifiable(!self.modifiable),
+            ModifiableArg::Reset => self.set_modifiable(true),
         }
     }
 }
