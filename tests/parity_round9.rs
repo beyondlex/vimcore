@@ -145,6 +145,47 @@ fn insert_ctrl_w_mid_line_stays_within_line() {
     assert_eq!(f.buf.slice(0..f.buf.len()), "aa xcc");
 }
 
+/// `A` opens the session AFTER the line's text, not at column 0: a first
+/// `<C-u>`/`<C-w>` with nothing typed clears the line's TEXT and keeps the
+/// line; only a SECOND one joins upward. (The cursor sits on the `\n` in the
+/// byte model, which an unguarded C-u/C-w read as "column 0 → join".)
+/// 9.1 oracle: `jA<C-u>X<Esc>` on ['aa','bb','cc'] keeps three lines with
+/// 'bb' → 'X'; `jA<C-u><C-u>X<Esc>` joins to 'aaX'.
+#[test]
+fn insert_ctrl_u_after_append_clears_line_before_joining() {
+    let cu = |keys: usize| {
+        let mut f = Fixture::at("aa\nbb\ncc\n", 1, 0);
+        f.feed(["$", "A"]);
+        for _ in 0..keys {
+            f.feed_raw(vimcore::key::Key {
+                modifiers: vimcore::key::Modifiers::ctrl(),
+                kind: vimcore::key::KeyKind::Char('u'),
+            });
+        }
+        f.type_text("X");
+        f.feed(["<Esc>"]);
+        f.buf.slice(0..f.buf.len())
+    };
+    assert_eq!(cu(1), "aa\nX\ncc\n", "one C-u clears the line, keeps it");
+    assert_eq!(cu(2), "aaX\ncc\n", "a second C-u joins upward");
+
+    let cw = |keys: usize| {
+        let mut f = Fixture::at("aa\nbb\ncc\n", 1, 0);
+        f.feed(["$", "A"]);
+        for _ in 0..keys {
+            f.feed_raw(vimcore::key::Key {
+                modifiers: vimcore::key::Modifiers::ctrl(),
+                kind: vimcore::key::KeyKind::Char('w'),
+            });
+        }
+        f.type_text("X");
+        f.feed(["<Esc>"]);
+        f.buf.slice(0..f.buf.len())
+    };
+    assert_eq!(cw(1), "aa\nX\ncc\n", "C-w after A clears the line too");
+    assert_eq!(cw(2), "aaX\ncc\n", "a second C-w joins upward");
+}
+
 /// <C-w> at the line start inside a block-insert session: with nothing typed it neither joins
 /// lines nor rings the bell (since round 30 this shape is a no-op -- it deletes no existing text
 /// and does not cross lines); at the line start a block session cannot model

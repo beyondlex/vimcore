@@ -16,6 +16,40 @@ the other rounds use the commit of the corresponding round). This file
 keeps a summary section per round (round / findings / fixes / key
 points); the per-item evidence lives in git history.
 
+## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #6 (2026-12-09, parallel audits + self-audit)
+
+Fixes, each oracle-pinned (9.1 `-es` scripts + `feedkeys(..., 'x')` where
+the byte channel mattered):
+
+1. `*`/`#` from the middle of a punctuation run searches the WHOLE run
+   (vim's `find_ident_at_pos` step 2 backs up to the run head). Pin:
+   `tests/parity_round14.rs`.
+2. The `"+` clipboard is linewise only when its text ENDS with `\n`
+   (vim's `str_to_reg` MAUTO rule), not on any interior newline. Pin in
+   `tests/registers` (oracle `j"+p` splices a charwise block).
+3. Unterminated Ex search addresses (`:/pat`) keep escaped delimiters in
+   the pattern (`:/a\/b` is the literal path) and mirror into `@/`. A
+   CLOSED search range bound (`:1,/pat/d`) also arms `@/` and `n`. Pins:
+   `tests/audit20_search_address.rs`.
+4. `:s` with a bare `\n` pattern replaces EVERY line terminator in the
+   range, the last (virtual-text) line included: `%s/\n//` joins to a
+   newline-less line, a one-line `:s/\n/X/` removes the break, and a
+   `noeol` last line still gains the replacement. The earlier "l1l2l3\n"
+   pin was a `:w`-roundtrip artefact (`'fixendofline'` re-adds the EOL).
+5. `A` (append-at-line-end) opens the session after the text: a first
+   `<C-u>`/`<C-w>` clears the line's TEXT and keeps the line; only a
+   second one joins upward (the cursor-on-`\n` byte read as "column 0").
+   Pin: `tests/parity_round9.rs`.
+
+DRY / perf folded in along the way: one `clamped_repeat_count` owner for
+the paste ceiling (`registers`, `ops` delegates), one
+`ensure_linewise_terminator` for the linewise register shape, one
+`is_range_char` for the Ex range alphabet, and `Marks::deleted_marks_log`
+became a `VecDeque` (O(1) `pop_front` instead of `Vec::remove(0)`).
+Print-only scratch lanes (`audit2_scratch`, `scratch_b`,
+`audit6_scratch_c`, `scratch_e`) were dropped; the behaviours they eyeballed
+are pinned in real regression tests.
+
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #5 (2026-12-03, three parallel audits + self-audit; regression pins in `tests/audit1{4,5,6,7,8}_*.rs`, `tests/review_pass3.rs`)
 
 Three parallel read-only audits (state/number/options, cmdline/`ex`, text/

@@ -114,12 +114,7 @@ enum Align {
 /// address in the range (if any) — vim runs it through `searchit`, so `@/`
 /// and the active search are armed even when the search is just a range
 /// bound (`:1,/pat/d`).
-type ParsedRange<'a> = (
-    Option<(usize, usize)>,
-    usize,
-    &'a str,
-    Option<String>,
-);
+type ParsedRange<'a> = (Option<(usize, usize)>, usize, &'a str, Option<String>);
 
 /// Command-line input buffer + per-prompt history.
 #[derive(Default)]

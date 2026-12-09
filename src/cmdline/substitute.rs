@@ -618,8 +618,7 @@ impl VimState {
             self.cursor.offset = ctx.buf.first_non_blank(first_line);
             self.cursor.desired_col = None;
             if removed > 0 {
-                ctx.host
-                    .status_message(&format!("{removed} fewer lines"));
+                ctx.host.status_message(&format!("{removed} fewer lines"));
             }
             self.bump(ctx);
             ctx.host.changed();

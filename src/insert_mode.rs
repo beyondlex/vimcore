@@ -648,6 +648,10 @@ impl VimState {
         // nothing before the cursor on this line → the ins_bs join (line 1
         // has nothing above and stays refused by the `at > 0` guard)
         if at == line_start && at > 0 {
+            if self.insert_at_line_end_past_text {
+                self.insert_clear_line_instead_of_join(ctx, at);
+                return;
+            }
             if self.in_block_insert() {
                 // a block session can't model a join (the replica is
                 // per-row); vim's block insert beeps here like BS does
@@ -682,6 +686,8 @@ impl VimState {
                 self.insert_delete_typed_span(ctx, floor..at);
                 self.cursor.offset = floor;
             }
+            // one stroke clears the line text: the next one joins upward
+            self.insert_at_line_end_past_text = false;
             return;
         }
         let floor = self
@@ -697,6 +703,7 @@ impl VimState {
             // span is always within this line.
             self.insert_delete_typed_span(ctx, target..at);
             self.cursor.offset = target;
+            self.insert_at_line_end_past_text = false;
         }
     }
 
@@ -716,6 +723,10 @@ impl VimState {
         // nothing before the cursor on this line → the ins_bs join (the
         // `at > 0` guard keeps line 1's refusal)
         if at == line_start && at > 0 {
+            if self.insert_at_line_end_past_text {
+                self.insert_clear_line_instead_of_join(ctx, at);
+                return;
+            }
             if self.in_block_insert() {
                 ctx.host.bell();
                 return;
@@ -730,7 +741,29 @@ impl VimState {
         if at > floor {
             self.insert_delete_typed_span(ctx, floor..at);
             self.cursor.offset = floor;
+            // an `A`-family session that just had its line text cleared is
+            // now at column 0: the NEXT stroke joins upward like any other
+            self.insert_at_line_end_past_text = false;
         }
+    }
+
+    /// The `<BS>`-family join: the cursor sits at column 0 of a line with at
+    ///
+    /// `A`-family entry (`insert_at_line_end_past_text`): a first `<C-u>` or
+    /// `<C-w>` clears the line's TEXT and keeps the line (the cursor now sits
+    /// at column 0); a second press sees the flag cleared and joins upward.
+    /// This is vim's "the cursor was after the text, not at column 0" rule —
+    /// `A<C-w>X` on "hello world" replaces the line with "X", two presses
+    /// join it onto the row above (9.1 oracle).
+    fn insert_clear_line_instead_of_join(&mut self, ctx: &mut Ctx, at: usize) {
+        let line = ctx.buf.offset_to_line(at);
+        let line_start = ctx.buf.line_start(line);
+        let line_end = ctx.buf.line_end(line);
+        if line_end > line_start {
+            self.insert_delete_typed_span(ctx, line_start..line_end);
+        }
+        self.cursor.offset = line_start;
+        self.insert_at_line_end_past_text = false;
     }
 
     /// The `<BS>`-family join: the cursor sits at column 0 of a line with at

@@ -220,7 +220,11 @@ fn substitute_newline_pattern_replaces_every_terminator() {
 
     let mut b = Fixture::new("a\n");
     ex(&mut b, "s/\\n/X/");
-    assert_eq!(b.text(), "aX", "vim 9.1: one-line :s/\\n/X/ removes the break");
+    assert_eq!(
+        b.text(),
+        "aX",
+        "vim 9.1: one-line :s/\\n/X/ removes the break"
+    );
 
     let mut c = Fixture::new("a\nb\n");
     ex(&mut c, "2s/\\n/X/");

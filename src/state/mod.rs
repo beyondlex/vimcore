@@ -539,6 +539,12 @@ pub struct VimState {
     /// session exit; `<BS>` and horizontal moves leave it alone.
     pub(crate) insert_typed_start: Option<usize>,
 
+    /// The session was opened at the line end "after the text" (`A`,
+    /// `AppendLineEnd`). While nothing is typed, `<C-u>`/`<C-w>` first clear
+    /// the line TEXT (staying on the line) instead of joining upward; a
+    /// second press at column 0 then joins. Cleared when the line clears.
+    pub(crate) insert_at_line_end_past_text: bool,
+
     /// Pre-edit selection bounds of a visual change (`viwc`, visual `d`/`y`/`~`,
     /// visual-block `I`/`A`/`c`, visual `r`). vim re-selects the ORIGINAL
     /// selection with `gv` after such a change (9.1 probes: `viwcX<Esc>gv`
@@ -704,6 +710,7 @@ impl VimState {
             tables: CommandTables::build(),
             replace_overwritten: Vec::new(), // (offset, original) pairs — see field doc
             insert_typed_start: None,
+            insert_at_line_end_past_text: false,
             pending_visual_marks: None,
             block_dollar: false,
             block_cursor_col: None,
@@ -2327,6 +2334,15 @@ impl VimState {
     // ---- insert sessions -------------------------------------------------------
 
     pub(crate) fn begin_insert(&mut self, kind: InsertKind) {
+        // HOW the session was opened. An `A` (and the append-family entry
+        // points) types at the LINE END "after the last character", a column
+        // past it that the byte model carries as the `\n` itself. In vim the
+        // line's own text still lies BEFORE that insertion point, so a first
+        // `<C-u>`/`<C-w>` with nothing typed clears the line TEXT and keeps
+        // the line; only a SECOND one joins upward. Every other entry point
+        // (`i` at column 0, a cursor parked on a character) joins at once.
+        self.insert_at_line_end_past_text =
+            matches!(kind, InsertKind::Append | InsertKind::AppendLineEnd);
         // A new session for `".` accumulates from empty text (audit D1)
         self.insert_session_text.clear();
         // `.` must not replay `gi`'s positioning jump (audit D10 — vim's dot
