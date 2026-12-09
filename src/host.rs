@@ -214,19 +214,20 @@ pub trait VimHost {
 
     /// `:bnext`/`:bprev`/`:bfirst`/`:blast` — the host owns the buffer list;
     /// it switches and returns false when there is nothing to switch to.
+    /// A single-buffer host (the default) has nothing to switch to.
     fn cycle_buffer(&mut self, _forward: bool) -> bool {
-        true
+        false
     }
 
     /// `:bfirst`/`:brewind` — jump to the FIRST buffer in the host's list.
     /// Returns false when there is nothing to switch to.
     fn first_buffer(&mut self) -> bool {
-        true
+        false
     }
 
     /// `:blast` — jump to the LAST buffer in the host's list.
     fn last_buffer(&mut self) -> bool {
-        true
+        false
     }
 
     /// Bridge for `:map <Leader>x :action SomeAction<CR>` — dispatch a

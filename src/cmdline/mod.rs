@@ -1752,6 +1752,47 @@ impl VimState {
             }
             return;
         }
+        // `:n[ext]` / `:N[ext]` — the "file" family (vim's ex_next/ex_previous).
+        // The interaction model is the host's buffer list, so this routes
+        // through cycle_buffer; vim reports E163 when nothing else exists.
+        if line == "n" || line == "next" {
+            if !ctx.host.cycle_buffer(true) {
+                self.report_error(ctx, "E163: There is only one file to edit");
+            }
+            return;
+        }
+        if line == "N" || line == "Next" || line == "previous" || line == "prev" {
+            if !ctx.host.cycle_buffer(false) {
+                self.report_error(ctx, "E163: There is only one file to edit");
+            }
+            return;
+        }
+        // `:b[uffer]` — no argument re-selects the current buffer; a number
+        // names a buffer. The engine owns exactly one buffer, so `1` is this
+        // buffer and any other number is vim's E86 (9.1 probes: `:b`/`:b1`
+        // are quiet, `:b2` → E86, `:b0` → E939). Named/targeted buffers are
+        // the host's list, reached through `:bnext`-family commands above.
+        if line == "b" || line == "buffer" {
+            return;
+        }
+        if let Some(rest) = line
+            .strip_prefix("b")
+            .or_else(|| line.strip_prefix("buffer"))
+            .filter(|r| !r.is_empty())
+        {
+            let rest = rest.trim();
+            if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+                let Ok(n) = rest.parse::<usize>() else {
+                    return;
+                };
+                if n == 0 {
+                    self.report_error(ctx, "E939: Positive count required");
+                } else if n != 1 {
+                    self.report_error(ctx, &format!("E86: Buffer {n} does not exist"));
+                }
+            }
+            return;
+        }
         // IdeaVim's host-action bridge: :action SomeId dispatches the host
         // application action by id (typically the RHS of a :map)
         if let Some(id) = line.strip_prefix("action").filter(|r| r.starts_with(' ')) {
@@ -2268,7 +2309,10 @@ impl VimState {
         if word.is_empty() {
             return None;
         }
-        if matches!(word, "normal" | "g" | "global" | "v" | "vglobal") {
+        // `:g`/`:v` consume the whole rest as their {cmd}, bar included.
+        // `:normal`/`:exe` do not: vim splits them (`:normal! dd|1d` runs
+        // both, 9.1 probe), so they fall through to the generic `|` scan.
+        if matches!(word, "g" | "global" | "v" | "vglobal") {
             return None;
         }
         let substitute = word == "s" || (word.starts_with('s') && "substitute".starts_with(word));

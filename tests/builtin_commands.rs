@@ -80,3 +80,47 @@ fn zz_saves_and_quits_zq_quits() {
         "ZQ = close without saving"
     );
 }
+
+/// `:b` / `:b1` re-select the current buffer quietly; `:b2` is E86 and
+/// `:b0` E939. vim 9.1 probes: `:b`/`:b1` print nothing, `:b2` →
+/// "E86: Buffer 2 does not exist", `:b0` → "E939: Positive count required".
+#[test]
+fn colon_b_addresses_the_current_buffer() {
+    for (cmd, expected) in [
+        ("b", None),
+        ("b1", None),
+        ("b2", Some("E86")),
+        ("b0", Some("E939")),
+    ] {
+        let mut f = fixture();
+        f.feed([":"])
+            .feed(cmd.chars().map(|c| c.to_string()))
+            .feed(["<CR>"]);
+        let got = f.host.statuses.iter().find(|s| s.starts_with('E'));
+        match expected {
+            None => assert!(got.is_none(), ":{cmd} is quiet, got {got:?}"),
+            Some(code) => assert!(
+                got.is_some_and(|s| s.starts_with(code)),
+                ":{cmd} reports {code}, got {:?}",
+                f.host.statuses
+            ),
+        }
+    }
+}
+
+/// `:n`/`:N` with no other buffer is vim's E163. The default host reports
+/// that it has nothing to switch to.
+#[test]
+fn colon_next_without_another_buffer_is_e163() {
+    for cmd in ["n", "N"] {
+        let mut f = fixture();
+        f.feed([":"])
+            .feed(cmd.chars().map(|c| c.to_string()))
+            .feed(["<CR>"]);
+        assert!(
+            f.host.statuses.iter().any(|s| s.contains("E163")),
+            ":{cmd} → E163, got {:?}",
+            f.host.statuses
+        );
+    }
+}
