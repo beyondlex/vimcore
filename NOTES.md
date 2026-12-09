@@ -26,10 +26,13 @@ Every semantic change below is pinned against `/usr/bin/vim` 9.1 (the
    and a register holding `foo\n1d\n` now leave the buffer alone; a clean
    head still runs the tail. Pins: `tests/review_regressions.rs`,
    `tests/audit6_a.rs`.
-2. `:b`/`:b1` re-select the current buffer, `:b2` is E86, `:b0` E939 and
-   `:b foo` E94; `:n`/`:N` route through `cycle_buffer` and report E163
-   when the host has nothing else. The `VimHost` buffer-list defaults now
-   return `false` (a single-buffer host has nowhere to switch).
+2. `:b`/`:b1` re-select the current buffer, `:b2` is E86 and `:b0` E939;
+   a non-numeric `:b{word}` stays the generic E492 (`:bb` does not become
+   E94 — the history-walk probe in `tests/bughunt_cmd.rs`). `:n`/`:N`
+   route through `cycle_buffer` and report E163 when the host has nothing
+   else. `:bn`/`:bp`/`:bN`/`:bfirst`/`:blast` are silent for a one-buffer
+   host. The `VimHost` buffer-list defaults now return `false` (a
+   single-buffer host has nowhere to switch).
 3. `:normal`/`:exe` no longer swallow the rest of the line at a `|`
    (`:normal! dd|1d` runs both, like vim); `:g`/`:v` still do.
 
