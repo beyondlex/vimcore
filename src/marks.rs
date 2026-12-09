@@ -2,7 +2,7 @@
 
 use crate::buffer::VimBuffer;
 use crate::mode::VisualKind;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
 /// How far back `u` can restore destroyed marks (see
@@ -52,7 +52,10 @@ pub struct Marks {
     /// the next `u` restores. Entries ride the ordinary funnel shifts, so a
     /// second edit inside the same group keeps them addressable.
     /// Bounded at the tail: see [`Marks::log_deleted_marks`].
-    pub(crate) deleted_marks_log: Vec<Vec<(char, usize)>>,
+    /// A deque, not a `Vec`: the cap drops the OLDEST batch from the front on
+    /// every destroying edit, and `Vec::remove(0)` shifts the whole (up to
+    /// 1000-entry) backlog on the edit hot path.
+    pub(crate) deleted_marks_log: VecDeque<Vec<(char, usize)>>,
 }
 
 impl Marks {
@@ -236,16 +239,16 @@ impl Marks {
         if destroyed.is_empty() {
             return;
         }
-        self.deleted_marks_log.push(destroyed);
+        self.deleted_marks_log.push_back(destroyed);
         if self.deleted_marks_log.len() > MAX_DELETED_MARK_BATCHES {
-            self.deleted_marks_log.remove(0);
+            self.deleted_marks_log.pop_front();
         }
     }
 
     /// The mark batch the next undo restores (newest non-empty batch —
     /// audit E4).
     pub(crate) fn take_restorable_marks(&mut self) -> Option<Vec<(char, usize)>> {
-        while let Some(batch) = self.deleted_marks_log.pop() {
+        while let Some(batch) = self.deleted_marks_log.pop_back() {
             if !batch.is_empty() {
                 return Some(batch);
             }

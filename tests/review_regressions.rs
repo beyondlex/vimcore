@@ -507,22 +507,24 @@ fn star_without_word_bells_instead_of_reusing_stale_pattern() {
     // `/two` arms the pattern; `*` on a punctuation-only line must not
     // re-search "two". [Round-14 correction] vim 9.1 probe Q1: with the cursor
     // on a non-word non-blank char, `*` **searches that char literally** (the
-    // pattern of `*` on '!' is `!`) — the engine now searches `\.` (all three
-    // dots highlighted, jumping to the next one) instead of reusing the old
-    // pattern; the invariant "never reuse a stale pattern" holds.
+    // pattern of `*` on '!' is `!`). [Pass-#6 correction] vim backs up to the
+    // head of the punctuation run (find_ident_at_pos step 2), so `.` at the
+    // head of `...` yields `\.\.\.` — 9.1 oracle re-probed with `:normal! j*
+    // | call writefile([@/])`. The invariant "never reuse a stale pattern"
+    // holds either way.
     let mut f = Fixture::at("one two\n...\n", 0, 0);
     f.feed(["/", "t", "w", "o", "<Enter>"]); // on line 1's "two"
     f.feed(["j"]); // line 2: "..."
     f.feed(["*"]);
     assert_eq!(
         f.vim.search.pattern.as_deref(),
-        Some(r"\."),
-        "* on . searches the literal dot instead of reusing two"
+        Some(r"\.\.\."),
+        "* on . searches the whole dot run instead of reusing two"
     );
     assert_eq!(
         f.host.highlights.len(),
-        3,
-        "highlights = the three dots (literal .), not one /two match"
+        1,
+        "highlights = ONE match of the three-dot run, not three single-dot / two matches"
     );
 }
 
