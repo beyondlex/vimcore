@@ -4,15 +4,7 @@
 
 mod common;
 
-use common::{edit, Fixture};
-
-/// Type an Ex command line through the prompt (one `Key` per char).
-fn ex(f: &mut Fixture, line: &str) {
-    f.feed([":"]);
-    let keys: Vec<String> = line.chars().map(String::from).collect();
-    f.feed(keys);
-    f.feed(["<CR>"]);
-}
+use common::{edit, ex, Fixture};
 
 // ---- visual <Del> deletes the selection --------------------------------------
 

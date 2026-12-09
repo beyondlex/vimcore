@@ -16,15 +16,8 @@
 
 mod common;
 
-use common::Fixture;
+use common::{ex, Fixture};
 use vimcore::buffer::VimBuffer;
-
-fn ex(f: &mut Fixture, line: &str) {
-    let mut keys: Vec<String> = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
-}
 
 /// Search `pattern` from line 2 and report the buffer plus the last message.
 fn search(set: &str, pattern: &str) -> (String, String) {

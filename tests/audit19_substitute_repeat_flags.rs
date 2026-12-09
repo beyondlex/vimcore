@@ -12,14 +12,7 @@
 
 mod common;
 
-use common::Fixture;
-
-fn ex(f: &mut Fixture, line: &str) {
-    let mut keys = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
-}
+use common::{ex, Fixture};
 
 fn last_status(f: &Fixture) -> &str {
     f.host.statuses.last().map(String::as_str).unwrap_or("")

@@ -8,14 +8,7 @@
 
 mod common;
 
-use common::Fixture;
-
-fn ex(f: &mut Fixture, line: &str) {
-    let mut keys: Vec<String> = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
-}
+use common::{ex, Fixture};
 
 /// `c_CTRL-R <C-O> {reg}` at the command line inserts the register LITERALLY —
 /// `src/ex_getln.c` `cmdline_insert_reg()`: `if (i == Ctrl_O) i = Ctrl_R;`, so

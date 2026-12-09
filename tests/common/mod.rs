@@ -406,3 +406,12 @@ pub fn edit(initial: &str, line: usize, col: usize, keys: &[&str]) -> Fixture {
     f.feed(keys);
     f
 }
+
+/// Type one Ex command line into the prompt, char by char (`f.feed` treats
+/// each item as one key; a whole line would parse as a Named key).
+pub fn ex(f: &mut Fixture, line: &str) {
+    let mut keys: Vec<String> = vec![":".to_owned()];
+    keys.extend(line.chars().map(|c| c.to_string()));
+    keys.push("<CR>".to_owned());
+    f.feed(keys);
+}

@@ -19,7 +19,7 @@
 
 mod common;
 
-use common::Fixture;
+use common::{ex, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::mode::Mode;
 use vimcore::registers::RegisterKind;
@@ -36,13 +36,6 @@ fn unnamed(f: &Fixture) -> Option<(String, RegisterKind)> {
 
 fn is_normal(f: &Fixture) -> bool {
     !matches!(f.vim.mode(), Mode::Visual { .. } | Mode::CommandLine { .. })
-}
-
-fn ex(f: &mut Fixture, line: &str) {
-    let mut keys: Vec<String> = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
 }
 
 // ---------------------------------------------------------------------------

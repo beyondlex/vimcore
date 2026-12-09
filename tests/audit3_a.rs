@@ -29,16 +29,8 @@
 
 mod common;
 
-use common::Fixture;
+use common::{ex, Fixture};
 use vimcore::key::Key;
-
-/// Feed one Ex command line character by character into the prompt (each item of `f.feed` is "one key").
-fn ex(f: &mut Fixture, line: &str) {
-    let mut keys: Vec<String> = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
-}
 
 // ---------------------------------------------------------------- A1 (P1)
 // `:retab` measures every whitespace run's width starting from display column 0, ignoring the run's start column.

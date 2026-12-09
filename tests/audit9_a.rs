@@ -6,15 +6,7 @@
 
 mod common;
 
-use common::Fixture;
-
-/// Feed one Ex command line character by character into the prompt (each item of `f.feed` is "one key").
-fn ex(f: &mut Fixture, line: &str) {
-    let mut keys: Vec<String> = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
-}
+use common::{ex, Fixture};
 
 fn last_status(f: &Fixture) -> String {
     f.host.statuses.last().cloned().unwrap_or_default()

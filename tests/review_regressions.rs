@@ -7,7 +7,7 @@
 // test target compiles a different subset of it)
 mod common;
 
-use common::{edit, xorshift, Fixture};
+use common::{edit, ex, xorshift, Fixture};
 use vimcore::buffer::VimBuffer;
 use vimcore::key::Key;
 
@@ -1248,12 +1248,6 @@ fn ex_join_at_eof_is_a_clean_noop() {
 /// turning `:5s/a/X/20` into a whole-file substitution.
 #[test]
 fn ex_substitute_trailing_count_clamps_at_eof_without_sliding() {
-    fn ex(f: &mut Fixture, line: &str) {
-        let mut keys: Vec<String> = line.chars().map(|c| c.to_string()).collect();
-        keys.insert(0, ":".to_owned());
-        keys.push("<CR>".to_owned());
-        f.feed(keys);
-    }
     let buf = "l1a\nl2a\nl3a\nl4a\nl5a\nl6a\nl7a\nl8a\nl9a\nl10a\n";
 
     let mut f = Fixture::at(buf, 0, 0);
@@ -2675,13 +2669,6 @@ fn empty_linewise_yank_stores_an_empty_line() {
 }
 
 // ---- round 28: :s flag validation (E488) and the `e` flag ----------------------
-
-fn ex(f: &mut Fixture, line: &str) {
-    let mut keys: Vec<String> = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("\r".to_owned());
-    f.feed(keys.iter().map(|s| s.as_str()));
-}
 
 #[test]
 fn substitute_rejects_junk_flags_with_e488() {

@@ -52,17 +52,8 @@
 
 mod common;
 
-use common::Fixture;
+use common::{ex, Fixture};
 use vimcore::VimBuffer;
-
-/// Feed one Ex command line into the prompt char by char (each `f.feed` item
-/// is "one key").
-fn ex(f: &mut Fixture, line: &str) {
-    let mut keys: Vec<String> = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
-}
 
 /// The cursor line (0-based).
 fn line_of(f: &Fixture) -> usize {

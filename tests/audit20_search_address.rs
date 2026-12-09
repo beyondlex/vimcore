@@ -7,14 +7,7 @@
 
 mod common;
 
-use common::Fixture;
-
-fn ex(f: &mut Fixture, line: &str) {
-    let mut keys = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
-}
+use common::{ex, Fixture};
 
 /// An unterminated search address still becomes the ACTIVE search: `@/` is
 /// written and `n` continues it. vim 9.1: `:/b` on `b1/xx/b2` parks on the

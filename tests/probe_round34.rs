@@ -12,14 +12,7 @@
 
 mod common;
 
-use common::Fixture;
-
-fn ex(f: &mut Fixture, line: &str) {
-    let mut keys: Vec<String> = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
-}
+use common::{ex, Fixture};
 
 #[test]
 fn open_search_address_consumes_the_rest_of_the_line() {
