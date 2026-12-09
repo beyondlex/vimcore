@@ -1797,11 +1797,12 @@ impl VimState {
                     1 => {}
                     _ => self.report_error(ctx, &format!("E86: Buffer {n} does not exist")),
                 }
-            } else {
-                // vim's :b{name} miss (9.1 probe: `:b foo` → E94)
-                self.report_error(ctx, &format!("E94: No matching buffer for {rest}"));
+                return;
             }
-            return;
+            // A NON-numeric `:b{word}` (e.g. `:bb`) is not a buffer
+            // selector: fall through to the unknown-command E492 (9.1
+            // probe: the history walk's `:bb` → "E492: Not an editor
+            // command: bb").
         }
         // IdeaVim's host-action bridge: :action SomeId dispatches the host
         // application action by id (typically the RHS of a :map)
