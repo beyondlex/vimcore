@@ -1454,7 +1454,7 @@ pub(crate) fn put_data(
     // one empty line (e.g. `yy` on the only line of an empty buffer): `p`
     // inserts an empty line rather than nothing (vim 9.1 parity). A charwise
     // register that is empty has nothing to place.
-    let mut text = if data.text.is_empty() {
+    let text = if data.text.is_empty() {
         if kind != RegisterKind::Linewise {
             return;
         }
@@ -1469,9 +1469,11 @@ pub(crate) fn put_data(
     // divergence #2) and arrives bare, which would make `text.repeat(count)`
     // glue the copies HORIZONTALLY (`yy3p` on noeol "abc" =
     // "abc\nabcabcabc" — audit C2). Normalize before repeating.
-    if kind == RegisterKind::Linewise && !text.ends_with('\n') {
-        text.push('\n');
-    }
+    let text = if kind == RegisterKind::Linewise {
+        crate::registers::ensure_linewise_terminator(text)
+    } else {
+        text
+    };
     let count = clamped_repeat_count(text.len(), count.max(1));
 
     if kind == RegisterKind::Blockwise {
@@ -1599,12 +1601,12 @@ pub(crate) fn put_data(
     vim.cursor.desired_col = None;
 }
 
-/// How many repeats of `per`-byte text stay under the paste byte ceiling —
-/// the count half of [`crate::registers::clamped_repeat`]. Same constant,
-/// on purpose: the two clamps MUST agree or the register-side and the
-/// paste-side would cap the volume differently.
+/// How many repeats of `per`-byte text stay under the paste byte ceiling.
+/// Delegates to [`crate::registers::clamped_repeat_count`] — the single
+/// owner of the formula — so the count and the full repeat can never
+/// disagree.
 pub(crate) fn clamped_repeat_count(per: usize, count: usize) -> usize {
-    count.min((crate::registers::MAX_PASTE_BYTES / per.max(1)).max(1))
+    crate::registers::clamped_repeat_count(per, count)
 }
 
 /// Blockwise `p`/`P` from a block register (normal mode). Semantics probed

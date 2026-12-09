@@ -139,10 +139,39 @@ pub fn paste_failure_keeps_visual(name: char) -> bool {
     )
 }
 
+/// How many repeats of `per`-byte text stay under [`MAX_PASTE_BYTES`]. The
+/// single source of truth for the paste ceiling: [`clamped_repeat`] and every
+/// caller that only needs the COUNT (block/virtual repeat, `o`/`O` text
+/// replication) go through this one formula, so register-side and paste-side
+/// can never drift apart.
+pub(crate) fn clamped_repeat_count(per: usize, count: usize) -> usize {
+    count.min((MAX_PASTE_BYTES / per.max(1)).max(1))
+}
+
 /// `text.repeat(count)` under [`MAX_PASTE_BYTES`].
 pub(crate) fn clamped_repeat(text: &str, count: usize) -> String {
-    let count = count.min((MAX_PASTE_BYTES / text.len().max(1)).max(1));
-    text.repeat(count)
+    text.repeat(clamped_repeat_count(text.len(), count))
+}
+
+/// vim's line model: a LINEWISE register always ends with its line
+/// terminator, because vim stores yanked lines (`y_array`) and the terminator
+/// belongs to the line. The engine's buffer may lack a trailing newline (a
+/// `noeol` final line), so slicing that line out produced a TERMINATOR-LESS
+/// linewise register — vim's own `:reg` shows `def^J` where the engine showed
+/// `def`, and the missing byte was papered over at every read side (`put_data`,
+/// the `<C-r>` and visual-put paths).
+///
+/// Normalizing on the WRITE side makes the shape a register invariant instead
+/// of a per-reader chore; the few read paths that synthesize linewise text on
+/// their own (block replace, visual-put row glue) call this instead of
+/// re-spelling `format!("{text}\n")`. An empty text is left alone: an empty
+/// linewise register is what `yy` on a newline-less empty line stores, and the
+/// put side renders it as one empty line (see `ops::put_data`).
+pub(crate) fn ensure_linewise_terminator(mut text: String) -> String {
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
 }
 
 /// Push an explicit `"+` store to the host side (`VimHost::clipboard_write`).
@@ -300,22 +329,8 @@ impl Registers {
         kind: RegisterKind,
         unnamed_new_piece: bool,
     ) {
-        // vim's line model: a LINEWISE register always ends with its line
-        // terminator, because vim stores yanked lines (`y_array`) and the
-        // terminator belongs to the line. The engine's buffer may lack a
-        // trailing newline (a `noeol` final line), so slicing that line out
-        // produced a TERMINATOR-LESS linewise register — vim's own `:reg`
-        // shows `def^J` where the engine showed `def`, and the missing byte
-        // was papered over at every read side (`put_data`, the `<C-r>` and
-        // visual-put paths). Normalizing on the WRITE side makes the shape a
-        // register invariant instead of a per-reader chore.
-        // An empty text is left alone: an empty linewise register is what
-        // `yy` on a newline-less empty line stores, and the put side renders
-        // it as one empty line (see `put_data`).
-        let text = if kind == RegisterKind::Linewise && !text.is_empty() && !text.ends_with('\n') {
-            let mut text = text;
-            text.push('\n');
-            text
+        let text = if kind == RegisterKind::Linewise {
+            ensure_linewise_terminator(text)
         } else {
             text
         };

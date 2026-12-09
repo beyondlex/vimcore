@@ -6313,11 +6313,7 @@ impl VimState {
                         self.take_total_count().max(1),
                     );
                     if data.kind == crate::registers::RegisterKind::Linewise {
-                        let text = if repeated.ends_with('\n') {
-                            repeated
-                        } else {
-                            format!("{repeated}\n")
-                        };
+                        let text = crate::registers::ensure_linewise_terminator(repeated);
                         let at = ctx.buf.line_start(ctx.buf.offset_to_line(span.start));
                         self.edit_insert(ctx, at, &text);
                         self.cursor.offset = ctx.buf.first_non_blank(ctx.buf.offset_to_line(at));
@@ -6381,11 +6377,7 @@ impl VimState {
                 let repeated =
                     crate::registers::clamped_repeat(&data.text, self.take_total_count().max(1));
                 let (put_lo, put_len) = if data.kind == crate::registers::RegisterKind::Linewise {
-                    let text = if repeated.ends_with('\n') {
-                        repeated
-                    } else {
-                        format!("{repeated}\n")
-                    };
+                    let text = crate::registers::ensure_linewise_terminator(repeated);
                     // A LINEWISE selection pastes at the start of the line
                     // where the selection began — NOT at the post-delete
                     // cursor: delete_span parks it on the surviving line's
@@ -6409,7 +6401,7 @@ impl VimState {
                     // themselves (vim: "aaa" over line 2 → one "aaa"
                     // line, ccc intact — audit G5; the old raw insert
                     // glued the following line onto the pasted text)
-                    let text = format!("{repeated}\n");
+                    let text = crate::registers::ensure_linewise_terminator(repeated);
                     let at = span.start.min(ctx.buf.len());
                     self.edit_insert(ctx, at, &text);
                     self.cursor.offset = ctx.buf.first_non_blank(ctx.buf.offset_to_line(at));
