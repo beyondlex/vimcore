@@ -8,7 +8,8 @@
 //! channel is unreliable for repeated g; — measured this round: under -s
 //! repeated g; does not walk while PTY does; see pty2/pty3).
 //!
-//! All currently #[ignore]: remove the attribute one by one as fixes turn green.
+//! These pins were closed by the fixes they accompany and run by default now
+//! (the `e_m7` counted-`.` case duplicated `audit3_d`'s pin and was dropped).
 
 mod common;
 
@@ -154,15 +155,6 @@ fn e_m9_gd_anchor_is_function_start_not_nearest_before() {
     let t3 = "int x;\n{\nfoo x\n";
     let h = edit(t3, 2, 4, &["g", "d"]);
     assert_eq!(h.line(), 0, "T3: brace with non-blank above anchors line 1");
-}
-
-#[test]
-fn e_m7_dot_count_replaces() {
-    // oracle (typeahead, to be filled): after 3x, 2. — the new count replaces the old one (repeat.txt:30).
-    let mut f = Fixture::new("abcdef\n");
-    f.feed(["3", "x"]); // "def"
-    f.feed(["2", "."]); // delete 2 → "f"
-    assert_eq!(f.text(), "f\n");
 }
 
 #[test]
