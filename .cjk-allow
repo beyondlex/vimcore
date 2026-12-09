@@ -24,7 +24,6 @@ src/ops.rs                            # last line without a trailing newline -- 
 src/state/mod.rs                      # marks must not strand mid-`中` after `gJ` swaps the newline for a space
 src/tck.rs                            # reference buffer: trailing multibyte insertion, CJK + combining-mark fixtures
 
-tests/audit2_scratch.rs               # `~` case toggle on `中`: cursor must stay on the wide char (display col 2)
 tests/audit5_b.rs                     # `f`/`t`/`;` column semantics with a CJK search target (`f最;`)
 tests/audit6_a.rs                     # `:le 8` padding on a `中文` line: display width, verified with `:w!` + od
 tests/audit10_ex_put_reg.rs           # `:put 中` — E488 must name the trailing char (wide, not a byte)
@@ -65,6 +64,5 @@ tests/probe_round30.rs                # `R` overwriting `中` (3 bytes) and `J` 
 tests/probe_round35.rs                # `vl<Esc>:marks` on a `中文缓冲`: the row renderer must not panic
 tests/readonly_pipeline.rs            # read-only pipeline over a CJK multiline buffer (`refresh_highlights_ro`)
 tests/review_regressions.rs           # `$`/`g_` used to return line_end-1 bytes, which is INSIDE 文
-tests/scratch_b.rs                    # `r-` replacing a wide char: one replacement unit, not one byte
 
 tools/audit7_diff.rs                  # differential-fuzz sample corpus needs a wide-char line to exercise display-column motion
