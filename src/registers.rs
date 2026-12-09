@@ -210,7 +210,12 @@ impl Registers {
                 .clipboard_read()
                 .filter(|text| !text.is_empty())
                 .map(|text| Register {
-                    kind: if text.contains('\n') {
+                    // vim's MAUTO rule (str_to_reg, register.c): a clipboard
+                    // read is LINEWISE only when the text ENDS with a newline;
+                    // interior newlines alone are charwise. Host clipboards
+                    // carry no type, so this is the closest match to what a
+                    // `"+y` from a terminal-pasted block produces.
+                    kind: if text.ends_with('\n') {
                         RegisterKind::Linewise
                     } else {
                         RegisterKind::Charwise

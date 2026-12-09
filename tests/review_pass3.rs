@@ -585,3 +585,31 @@ fn readonly_pipeline_settles_a_held_prefix() {
         "nothing is held after the settle"
     );
 }
+
+// ---- the "+ clipboard kind follows vim's MAUTO rule ------------------------
+
+/// vim infers a clipboard register's type from the trailing newline only
+/// (`str_to_reg`: MAUTO → MLINE when the text ENDS with `\n`, else MCHAR),
+/// not from any interior newline. Oracle: with `abc\ndef` on the clipboard,
+/// `j"+p` on `XXX\nYYY` yields `XXX\nYabc\ndefYY` (charwise, spliced onto the
+/// cursor line); with `abc\ndef\n` it pastes the block BELOW as lines.
+#[test]
+fn clipboard_embedded_newline_without_terminator_is_charwise() {
+    let mut f = Fixture::new("XXX\nYYY\n");
+    f.host.clipboard = Some("abc\ndef".to_owned());
+    f.feed(["j", "\"", "+", "p"]);
+    assert_eq!(
+        f.text(),
+        "XXX\nYabc\ndefYY\n",
+        "interior newline alone stays charwise (spliced on the cursor line)"
+    );
+
+    let mut f = Fixture::new("XXX\nYYY\n");
+    f.host.clipboard = Some("abc\ndef\n".to_owned());
+    f.feed(["j", "\"", "+", "p"]);
+    assert_eq!(
+        f.text(),
+        "XXX\nYYY\nabc\ndef\n",
+        "a trailing newline makes it linewise"
+    );
+}

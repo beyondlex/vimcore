@@ -3287,9 +3287,11 @@ for oracle evidence, then changed the engine.
 4. **The `scrolloff` option is stored but not read by the engine**: the viewport belongs
    to the host; the engine only reports the target line via `VimHost::scroll_to_line`.
    Hosts may implement scrolloff themselves.
-5. **The type of the `"+` clipboard register is guessed**: text containing `\n` is pasted
-   as linewise. Host clipboards carry no charwise/linewise metadata, so multi-line charwise
-   text gets pasted by line. If the host can provide metadata, extend `get_for_paste`.
+5. **The type of the `"+` clipboard register is guessed from the trailing newline**
+   (vim's `str_to_reg` MAUTO rule): text ending in `\n` is pasted linewise, everything
+   else — even multi-line text with interior newlines — charwise. Host clipboards carry
+   no charwise/linewise metadata, so a linewise yank whose last line is `noeol` reads back
+   charwise. If the host can provide metadata, extend `get_for_paste`.
 6. **`;` and `,` are equivalent inside `:` ranges** (vim's `;` lands the cursor on each
    intermediate address in turn).
 7. ~~The named-register argument of `:d` is ignored~~ (**fixed in Round 7**: `:1,2d a`
