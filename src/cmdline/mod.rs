@@ -1729,27 +1729,21 @@ impl VimState {
         ];
         const BLAST_SPELLINGS: &[&str] = &["blast", "blas", "bla", "bl"];
         if BNEXT_SPELLINGS.contains(&line) {
-            if !ctx.host.cycle_buffer(true) {
-                ctx.host.bell();
-            }
+            // vim's `:bnext` with a single buffer is a QUIET no-op (9.1
+            // probe), not a bell; the host decides whether it moved.
+            ctx.host.cycle_buffer(true);
             return;
         }
         if BPREV_SPELLINGS.contains(&line) {
-            if !ctx.host.cycle_buffer(false) {
-                ctx.host.bell();
-            }
+            ctx.host.cycle_buffer(false);
             return;
         }
         if BFIRST_SPELLINGS.contains(&line) {
-            if !ctx.host.first_buffer() {
-                ctx.host.bell();
-            }
+            ctx.host.first_buffer();
             return;
         }
         if BLAST_SPELLINGS.contains(&line) {
-            if !ctx.host.last_buffer() {
-                ctx.host.bell();
-            }
+            ctx.host.last_buffer();
             return;
         }
         // `:n[ext]` / `:N[ext]` — the "file" family (vim's ex_next/ex_previous).
@@ -1783,12 +1777,19 @@ impl VimState {
             .filter(|r| !r.is_empty())
         {
             let rest = rest.trim();
-            // `+`/`+N`/`-` are line jumps within the current buffer; the
-            // engine has no separate buffer list to target by name.
-            if rest.starts_with(|c: char| c == '+' || c == '-') {
+            // `+`/`+N`/`-` are line jumps within the current buffer.
+            if rest.starts_with(['+', '-']) {
                 return;
             }
-            if rest.bytes().all(|b| b.is_ascii_digit()) {
+            // A word that names another buffer-family command (`:bN` is
+            // `:bprevious`, `:bn`/`:bp` their own spellings) was already
+            // served above; only a whitespace-separated numeric argument
+            // here is a buffer selector.
+            // A run of digits after `:b` is a buffer number; an alphabetic
+            // run (`:bN` = `:bprevious`, `:bb`) is not, and falls through.
+            if !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+                && rest.bytes().all(|b| b.is_ascii_digit())
+            {
                 let Ok(n) = rest.parse::<usize>() else {
                     return;
                 };

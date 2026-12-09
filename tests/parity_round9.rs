@@ -449,9 +449,13 @@ fn bfirst_and_blast_reach_the_host() {
     assert!(f.host.first_last_calls == vec![true]);
     f.feed([":", "b", "l", "a", "s", "t", "<CR>"]);
     assert!(f.host.first_last_calls == vec![true, false]);
-    // empty buffer list (the host returns false) → bell
+    // empty buffer list (the host returns false): vim's single-file
+    // `:bfirst` is a QUIET no-op, not a bell (9.1 probe).
     f.host.first_last_result = false;
     let bells = f.host.bells;
     f.feed([":", "b", "f", "<CR>"]);
-    assert!(f.host.bells > bells, "bell when the host refuses");
+    assert_eq!(
+        f.host.bells, bells,
+        "no bell when there is nothing to switch to"
+    );
 }
