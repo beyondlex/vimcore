@@ -154,7 +154,7 @@ impl VimState {
                 end = i.min(cmd.len());
                 continue;
             }
-            if c.is_ascii_digit() || matches!(c, '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ') {
+            if Self::is_range_char(c) {
                 i += 1;
                 end = i;
                 continue;

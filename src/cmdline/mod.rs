@@ -372,6 +372,16 @@ pub(crate) fn eval_const_expression(input: &str) -> Option<i64> {
 }
 
 impl VimState {
+    /// Characters that make up the SIMPLE part of an Ex range prefix (line
+    /// numbers, `.`/`$`/`%`, the `,`/`;` separators and the `+`/`-` offsets).
+    /// One definition for the range scanner (`parse_range`), the stored-
+    /// substitute range stripper and the `:move`/`:copy` destination probe —
+    /// the three used to spell this set independently and could drift.
+    #[inline]
+    pub(super) fn is_range_char(c: char) -> bool {
+        c.is_ascii_digit() || matches!(c, '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ')
+    }
+
     pub(crate) fn begin_cmdline(&mut self, prompt: char) {
         self.cmdline.buffer.clear();
         self.cmdline.cursor = 0;
@@ -2848,7 +2858,7 @@ impl VimState {
             // branch above, and letting a bare `>` into the range made
             // `:5>` (the shift command, E492 here) parse as a bogus range
             // and report a misleading E16
-            if c.is_ascii_digit() || matches!(c, '.' | '$' | '%' | ',' | ';' | '+' | '-' | ' ') {
+            if Self::is_range_char(c) {
                 i += 1;
                 range_end = i;
                 continue;
@@ -4034,7 +4044,7 @@ impl VimState {
                 let ok = rest.is_empty()
                     || rest.starts_with(' ')
                     || rest.chars().next().is_some_and(|c| {
-                        c.is_ascii_digit() || matches!(c, '.' | '$' | '+' | '-' | '\'' | '/' | '?')
+                        Self::is_range_char(c) || matches!(c, '\'' | '/' | '?')
                     });
                 if ok {
                     return Some((copy, rest));
