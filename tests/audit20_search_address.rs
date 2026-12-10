@@ -66,3 +66,42 @@ fn closed_search_range_bounds_arm_the_search() {
         "vim 9.1: :1,/bar/d leaves @/ = bar (the range ran the search)"
     );
 }
+
+/// The range search becomes the ACTIVE search even when only an address is
+/// typed, so the match cache must be re-keyed: `n` continues the NEW
+/// pattern. vim 9.1 (`-s` typeahead): `/bar<CR>` lands on line 3,
+/// `:1,/foo/` parks on the last line, and the following `n`s step to foo on
+/// lines 2 and 4 — never back onto bar's stale match set.
+#[test]
+fn range_search_rekeys_the_match_cache_for_n() {
+    let mut f = Fixture::new("bar\nfoo\nbar\nfoo\n");
+    ex(&mut f, "set noignorecase");
+    f.feed(["/", "b", "a", "r", "<CR>"]);
+    assert_eq!(f.line(), 2, "/bar lands on the bar below the cursor");
+    ex(&mut f, "1,/foo/");
+    assert_eq!(f.line(), 3, ":1,/foo/ parks on the last matching line");
+    f.feed(["n"]);
+    assert_eq!(f.line(), 1, "n skips the containing foo and walks forward");
+    f.feed(["n"]);
+    assert_eq!(f.line(), 3, "and wraps to the next foo");
+}
+
+/// A search address after a COMMA starts from the cursor, while after a
+/// SEMICOLON it starts from the previous address (vim's `get_address` keeps
+/// the running line local to one address; only `;` moves the cursor).
+/// 9.1 oracle on `bar/foo/bar/foo` with the cursor on line 3:
+/// `:1,/foo/` parks on line 4, `:1;/foo/` on line 2.
+#[test]
+fn comma_search_starts_at_cursor_semicolon_at_previous_address() {
+    let mut f = Fixture::new("bar\nfoo\nbar\nfoo\n");
+    ex(&mut f, "set noignorecase");
+    f.feed(["3", "G"]);
+    ex(&mut f, "1,/foo/");
+    assert_eq!(f.line(), 3, "comma search starts from the cursor line");
+
+    let mut f = Fixture::new("bar\nfoo\nbar\nfoo\n");
+    ex(&mut f, "set noignorecase");
+    f.feed(["3", "G"]);
+    ex(&mut f, "1;/foo/");
+    assert_eq!(f.line(), 1, "semicolon search starts after line 1");
+}

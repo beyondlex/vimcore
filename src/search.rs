@@ -27,6 +27,11 @@ pub struct SearchState {
     /// `last_matches` is never trusted from the cache: `:noh` empties it
     /// without an edit, and `n` must still jump (and re-arm highlights).
     pub matches_generation: Option<u64>,
+    /// The pattern `last_matches` was computed for. The cache key is the
+    /// PAIR with [`Self::matches_generation`]: an Ex range address
+    /// (`:1,/foo/`) swaps `pattern` without an edit, so a generation-only
+    /// check would answer `n` from the previous pattern's match list.
+    pub matches_pattern: Option<String>,
     /// Memoized forms of [`compile`]: recently compiled patterns with the
     /// effective case-insensitivity each was built with, most recent first.
     ///
@@ -87,6 +92,7 @@ impl PartialEq for SearchState {
             && self.last_matches == other.last_matches
             && self.last_found_match == other.last_found_match
             && self.matches_generation == other.matches_generation
+            && self.matches_pattern == other.matches_pattern
     }
 }
 
@@ -99,6 +105,7 @@ impl Clone for SearchState {
             last_matches: self.last_matches.clone(),
             last_found_match: self.last_found_match.clone(),
             matches_generation: self.matches_generation,
+            matches_pattern: self.matches_pattern.clone(),
             // a copy of the memo, not a shared list: two states that are
             // allowed to diverge must not start writing through one cache
             compiled: std::sync::Mutex::new(self.compiled_snapshot()),
@@ -143,6 +150,7 @@ impl Default for SearchState {
             last_matches: Vec::new(),
             last_found_match: None,
             matches_generation: None,
+            matches_pattern: None,
             compiled: std::sync::Mutex::new(Vec::new()),
         }
     }
@@ -440,11 +448,14 @@ pub fn compiled_with(
 /// place instead of returning the list (a returned Vec would clone every match
 /// on every keypress).
 fn ensure_cached_matches(vim: &mut VimState, buf: &dyn VimBuffer, pattern: &str) {
-    if vim.search.matches_generation == Some(vim.edit_generation) {
+    if vim.search.matches_generation == Some(vim.edit_generation)
+        && vim.search.matches_pattern.as_deref() == Some(pattern)
+    {
         return;
     }
     let matches = all_matches(vim, buf, pattern);
     vim.search.matches_generation = Some(vim.edit_generation);
+    vim.search.matches_pattern = Some(pattern.to_owned());
     vim.search.last_matches = matches;
 }
 
@@ -521,6 +532,7 @@ pub(crate) fn set_pattern_inner(
     vim.search.forward = forward;
     vim.search.last_matches = matches;
     vim.search.matches_generation = Some(vim.edit_generation);
+    vim.search.matches_pattern = Some(pattern.clone());
     // vim mirrors every search into `@/` (`<C-r>/` in insert, `:reg`)
     vim.regs().store_search(pattern);
     if vim.options.hlsearch {
@@ -534,6 +546,7 @@ pub(crate) fn set_pattern_inner(
 pub fn clear_highlights(vim: &mut VimState, ctx: &mut Ctx) {
     vim.search.last_matches.clear();
     vim.search.matches_generation = None;
+    vim.search.matches_pattern = None;
     ctx.host.set_search_highlights(&[], None);
 }
 

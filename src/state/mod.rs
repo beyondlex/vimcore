@@ -1886,6 +1886,7 @@ impl VimState {
             .cloned();
         self.search.last_matches = matches;
         self.search.matches_generation = Some(self.edit_generation);
+        self.search.matches_pattern = Some(pattern);
         let shown =
             crate::search::published_highlights(&self.search.last_matches, current.as_ref())
                 .into_owned();
