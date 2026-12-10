@@ -215,6 +215,12 @@ operator's cpo-`z` promotion, already pinned in
 the keys through Ex mode; the engine's existing behaviour matched the
 oracle once measured with `-n -es -S` plus `normal!`.
 
+7. `s` records a CHANGE: it used to delete through bare `delete_chars`,
+   so `last_change` was a plain `x` and `.` after `sX<Esc>` deleted a
+   second character (`XXb` on `abc`) instead of typing `X` again
+   (`XbX`). It now builds the same charwise Change span `S`/`C`/`cw`
+   use. Pin: `tests/audit12_objects_ops.rs`.
+
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #4 (2026-12-02, four parallel audits + oracle re-verification; regression pins in `tests/bughunt_arch_probe.rs`, `tests/audit1{0,1,2}_*.rs`, `tests/review_regressions.rs`)
 
 Four parallel workstreams (`:put`/registers, search/`%`/perf, objects/
