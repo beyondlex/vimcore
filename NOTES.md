@@ -205,6 +205,16 @@ behaviour change; all 16 fuzz lanes re-run green).
    the old landing into their expected text (`Vjyp`, `vlyp`) and are
    corrected. Pin: `tests/audit12_objects_ops.rs`.
 
+**Falsified this pass** (recorded so the same probe is not re-litigated):
+`vas`/`vasy` are CHARWISE, not linewise. `getregtype('"')` answers `v`
+for them on every probed shape (`Aaa.\nBbb.`, `Aaa. Bbb.`, `Aaa\nBbb`,
+`aa\nbb\ncc`), same as `vis`. Only `das` lands linewise (through the
+operator's cpo-`z` promotion, already pinned in
+`tests/audit12_objects_ops.rs`). An earlier reading of
+`setreg`/`setreg('*')` showing `'V'` came from a probe channel that fed
+the keys through Ex mode; the engine's existing behaviour matched the
+oracle once measured with `-n -es -S` plus `normal!`.
+
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #4 (2026-12-02, four parallel audits + oracle re-verification; regression pins in `tests/bughunt_arch_probe.rs`, `tests/audit1{0,1,2}_*.rs`, `tests/review_regressions.rs`)
 
 Four parallel workstreams (`:put`/registers, search/`%`/perf, objects/
