@@ -127,6 +127,19 @@ Test-harness hygiene: 17 byte-identical `fuzz_xorshift` copies and 11
 `assert_addressable` copies were hoisted into `tests/common/mod.rs` (no
 behaviour change; all 16 fuzz lanes re-run green).
 
+### Buffer/register sweep (same pass)
+
+1. A whitespace-only final line WITHOUT a newline has no `\n` for
+   `first_non_blank` to key on, so it answered the buffer end (`:2` on
+   `"foo\n   "` → byte 7, and `x` there did nothing). vim 9.1 parks on the
+   last visible char (col 3). The blank-line branch now runs for a line end
+   with or without the terminator. Pin: `tests/review_pass8.rs`.
+2. `"*` is a clipboard spelling alongside `"+`, but only `+` was special
+   cased in `get_for_paste`/`sync_clipboard_host`: `"*yy` never reached the
+   host clipboard and `"*p` could not read an external one. Both spellings
+   now alias the single host clipboard (`SELECTION`). Pin:
+   `tests/review_pass8.rs`.
+
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #4 (2026-12-02, four parallel audits + oracle re-verification; regression pins in `tests/bughunt_arch_probe.rs`, `tests/audit1{0,1,2}_*.rs`, `tests/review_regressions.rs`)
 
 Four parallel workstreams (`:put`/registers, search/`%`/perf, objects/
