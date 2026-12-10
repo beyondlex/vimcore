@@ -35,6 +35,30 @@ Every semantic change below is pinned against `/usr/bin/vim` 9.1 (the
    single-buffer host has nowhere to switch).
 3. `:normal`/`:exe` no longer swallow the rest of the line at a `|`
    (`:normal! dd|1d` runs both, like vim); `:g`/`:v` still do.
+4. A text object rewrites the live Visual selection KIND, like vim's
+   finders (`src/textobject.c`): `current_par` forces 'V', every other
+   finder forces 'v', and a Ctrl-V selection keeps its rectangle. `Vaw`
+   used to delete the whole line; `vap` stayed charwise. `Vawd` on
+   "abc def"/"jkl mno" leaves "def"; `vapd` deletes the paragraph.
+   Pin: `tests/audit12_objects_ops.rs`.
+5. The search match cache is keyed by `(generation, pattern)`.
+   A range search address (`:1,/foo/`) swapped the active pattern without
+   an edit, so `n`/`N`/`gn` walked the PREVIOUS pattern's match list.
+   Pin: `tests/audit20_search_address.rs`.
+6. A search address after a COMMA starts at the cursor; only a SEMICOLON
+   moves to the previous address first (vim's `get_address` keeps its
+   running line local to one address). `:1,/foo/` on line 3 finds foo
+   below line 3; `:1;/foo/` below line 1. Pin: `tests/audit20_search_address.rs`.
+7. A counted sentence/paragraph walk fails WHOLE when a count unit cannot
+   advance, and the cursor does not move (`findsent`/`findpar` FAIL,
+   `nv_brace`/`nv_paragraph` clearopbeep). `2}` on `a\nb\n` and `2)` on a
+   single sentence used to act over the partial walk. A non-advancing LAST
+   unit reaches the buffer end and stays a success. Pin:
+   `tests/audit12_objects_ops.rs`; the `999}` parity pin was corrected.
+8. A case operator over the empty exclusive region at column 0 still
+   swaps text: `op_tilde` dec()s the end first, so `gU0` on `abc` gives
+   `Abc`, and at column 0 of a later line it uppercases that whole line.
+   `d0`/`y0` stay empty no-ops. Pin: `tests/audit12_objects_ops.rs`.
 
 Refactors (no behaviour change): one escape-aware delimiter scan
 (`VimState::scan_unescaped`) backs every Ex address/search scanner, and
