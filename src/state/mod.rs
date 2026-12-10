@@ -4935,19 +4935,35 @@ impl VimState {
             ops::apply(self, ctx, op, &span, self.register);
             // vim normalizes the cursor onto the operator's TOP-LEFT corner
             // before running a Visual op (`ops.c`: `curwin->w_cursor =
-            // oap->start` after start/end are ordered). Delete/change land
-            // there through the edit; an op with no edit to carry the move
-            // (`vlly`, `Vjy`, and the `~`/`U` family) kept the selection end.
-            // The linewise corner is column 0 here: the first-non-blank
-            // landing belongs to `>`/`<` alone (`Vj>` → col 3, `Vj~` → col 1).
+            // oap->start` after start/end are ordered). Delete/change and the
+            // case operators already land there through their own edit;
+            // YANK has no edit to carry the move, so `vlly`/`Vjy` used to
+            // stay on the selection end. The linewise corner is column 0
+            // (the first-non-blank landing belongs to `>`/`<` alone).
             // `yy`/`yG` in NORMAL mode are untouched (they stay put).
-            if span.end > span.start {
+            if matches!(op, Operator::Yank) && span.end > span.start {
                 self.cursor.offset = if matches!(kind, crate::mode::VisualKind::Line) {
                     ctx.buf.line_start(ctx.buf.offset_to_line(span.start))
                 } else {
                     span.start
                 };
                 self.cursor.desired_col = None;
+                // `'<`/`'>` are written from the PRE-edit pair here (a yank
+                // changes no text, so writing after the move would record the
+                // corner). A LINEWISE selection's `'>` is the line END
+                // (`getpos("'>")` on `Vjy` reports col MAXCOL), and its
+                // cursor the first column.
+                if matches!(kind, crate::mode::VisualKind::Line) {
+                    let first = ctx.buf.offset_to_line(span.start);
+                    let last = ctx.buf.offset_to_line(span.end.saturating_sub(1));
+                    self.marks.last_visual = Some((
+                        ctx.buf.line_start(first),
+                        ctx.buf.line_range(last).end,
+                        kind,
+                    ));
+                    self.marks.last_visual_cursor = Some(self.cursor.offset);
+                    self.pending_visual_marks = None;
+                }
             }
         }
         // an operator that entered insert mode (visual `c`) keeps its group
