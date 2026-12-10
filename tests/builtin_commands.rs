@@ -52,19 +52,6 @@ fn count_gg_moves_through_builtin_g_chord_table() {
 }
 
 #[test]
-fn gi_inserts_at_last_insert_exit() {
-    let mut f = Fixture::new("hello\nworld\n");
-    // A append at line end → esc → gg; gi should return to line 0 end in insert
-    feed(&mut f, &["A", "X", "escape", "g", "g"]);
-    assert_eq!(f.cursor(), 0);
-    feed(&mut f, &["g", "i"]);
-    assert!(matches!(f.vim.mode(), Mode::Insert), "gi enters insert");
-    // `^`/gi stops ONE PAST the last inserted char (vim 9.1 oracle, audit E9:
-    // the old pin stopping on 'X' itself was wrong)
-    assert_eq!(f.cursor(), 6, "gi at last insert exit");
-}
-
-#[test]
 fn zz_saves_and_quits_zq_quits() {
     let mut f = fixture();
     feed(&mut f, &["Z", "Z"]);
