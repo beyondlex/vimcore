@@ -1677,11 +1677,6 @@ fn ex_range_visual_marks() {
     // '<,'>s applies to the last visual selection's lines
     let mut f = Fixture::at("foo\nfoo\nfoo\n", 0, 0);
     f.feed(["j", "V", "j", "<Esc>"]); // select lines 1-2
-    eprintln!(
-        "PROBE marks <={:?} >={:?}",
-        f.vim.marks.resolve('<', &f.buf),
-        f.vim.marks.resolve('>', &f.buf)
-    );
     f.feed([
         ":", "'", "<", ",", "'", ">", "s", "/", "f", "o", "o", "/", "x", "/", "<CR>",
     ]);

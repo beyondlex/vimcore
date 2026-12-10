@@ -128,18 +128,3 @@ fn batch_probe() {
     std::fs::write("/tmp/oracle6/eng_out.tsv", out).unwrap();
 }
 
-#[test]
-#[ignore = "temporary diagnostic: per-key mode trace"]
-fn trace_block_x() {
-    let mut f = Fixture::new("long line here\nabc\ndef\n");
-    for k in ["<C-v>", "j", "l", "l", "X"] {
-        f.feed([k]);
-        eprintln!(
-            "after {k:?}: mode={:?} cursor={} bells={} text={:?}",
-            f.vim.mode(),
-            f.cursor(),
-            f.host.bells,
-            f.text()
-        );
-    }
-}
