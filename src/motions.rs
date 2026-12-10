@@ -435,6 +435,7 @@ impl Motion {
                     MotionResult::new(o, MotionKind::Inclusive)
                 }
             }
+
             // w / W: start of the next word run
             Motion::WordStart { big } => {
                 let mut o = vim.cursor.offset;
@@ -564,63 +565,24 @@ impl Motion {
                 };
                 MotionResult::new(buf.line_start(line), MotionKind::Linewise)
             }
-            // }: next paragraph boundary (blank line)
+            // }/{/) /(: the walk helpers below.
             //
-            // The repeat loops below all stop at a fixed point: at buffer
-            // end / offset 0 every further step returns the same offset and
-            // a huge count used to spin the full line walk per iteration
-            // (`999999999}` on a 1MB buffer ≈ forever; vim's motion loop
-            // gives up at the first non-advancing step).
-            Motion::ParaNext => {
-                let mut o = vim.cursor.offset;
-                for _ in 0..count {
-                    let next = word::next_paragraph(buf, o);
-                    if next == o {
-                        break;
-                    }
-                    o = next;
-                }
-                MotionResult::new(o, MotionKind::Exclusive)
-            }
-            // {: previous paragraph boundary
-            Motion::ParaPrev => {
-                let mut o = vim.cursor.offset;
-                for _ in 0..count {
-                    let next = word::prev_paragraph(buf, o);
-                    if next == o {
-                        break;
-                    }
-                    o = next;
-                }
-                MotionResult::new(o, MotionKind::Exclusive)
-            }
+            // vim's findsent/findpar return FAIL when a step cannot move and
+            // the count still has iterations left, and nv_brace/
+            // nv_paragraph then clearopbeep — the WHOLE motion fails and the
+            // cursor stays put (`2}` on a two-line buffer). A non-advancing
+            // step on the LAST iteration is legitimate (it reached the
+            // buffer end/boundary). The loops also keep the huge-count guard:
+            // a fixed point would otherwise spin the line walk per iteration.
+            Motion::ParaNext => repeated_boundary(vim, buf, count, word::next_paragraph),
+            Motion::ParaPrev => repeated_boundary(vim, buf, count, word::prev_paragraph),
             // ): beginning of the next sentence. Divergence from vim: only
             // `.!?` single chars end sentences here — no `...` or
             // newline-follow rules.
-            Motion::SentenceNext => {
-                let mut o = vim.cursor.offset;
-                for _ in 0..count {
-                    let next = word::next_sentence(buf, o);
-                    if next == o {
-                        break;
-                    }
-                    o = next;
-                }
-                MotionResult::new(o, MotionKind::Exclusive)
-            }
+            Motion::SentenceNext => repeated_boundary(vim, buf, count, word::next_sentence),
             // (: beginning of the current/previous sentence (same divergence
             // as `)`)
-            Motion::SentencePrev => {
-                let mut o = vim.cursor.offset;
-                for _ in 0..count {
-                    let next = word::prev_sentence(buf, o);
-                    if next == o {
-                        break;
-                    }
-                    o = next;
-                }
-                MotionResult::new(o, MotionKind::Exclusive)
-            }
+            Motion::SentencePrev => repeated_boundary(vim, buf, count, word::prev_sentence),
             // n / N: jump to the count-th next/previous match of the
             // active pattern. The table's `forward` flag is the REPEAT
             // polarity (`n` = same direction as the last search, `N` =
@@ -1232,4 +1194,40 @@ impl Motion {
         // land INCLUSIVE on the matched char
         MotionResult::new(o, MotionKind::Inclusive)
     }
+}
+
+/// One walk helper per counted sentence/paragraph motion (`}`,`{`,`)`,`(`).
+///
+/// vim runs `findsent`/`findpar` once per count unit and returns FAIL when a
+/// step cannot advance while iterations remain; `nv_brace`/`nv_paragraph`
+/// then cancel the motion (bell, cursor unmoved). A non-advancing LAST step
+/// is how both reach the buffer end and stays a success. The guard also
+/// keeps an absurd count from re-walking the buffer at a fixed point.
+fn repeated_boundary(
+    vim: &VimState,
+    buf: &dyn VimBuffer,
+    count: usize,
+    step: fn(&dyn VimBuffer, usize) -> usize,
+) -> MotionResult {
+    let mut o = vim.cursor.offset;
+    for i in 0..count {
+        let next = step(buf, o);
+        // Running off the buffer end IS a failed step (both helpers spell it
+        // as `buf.len()`), just like a fixed point. `next` is still where a
+        // LAST-unit success lands: the caller clamps the buffer end onto the
+        // last character, and a backward walk that ran out of buffer lands
+        // on offset 0.
+        if next == o || next >= buf.len() {
+            // vim only tolerates the failure on the LAST count unit (its
+            // `if (count)` test reads the post-decrement loop variable);
+            // any earlier unit fails the whole motion and the cursor stays
+            // put (`2}` and `2)` on a one-boundary buffer).
+            if i + 1 < count {
+                return MotionResult::stuck(vim.cursor.offset);
+            }
+            return MotionResult::new(next, MotionKind::Exclusive);
+        }
+        o = next;
+    }
+    MotionResult::new(o, MotionKind::Exclusive)
 }

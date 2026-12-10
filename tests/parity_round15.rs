@@ -260,6 +260,11 @@ fn visual_mark_jump_extends_selection() {
 /// PROBE: vim's motion repeat loop stops at the first non-advancing step; the
 /// old engine's `999999999e` ran a full 10⁹ whole-word scans on the buffer's
 /// last char.
+///
+/// A counted `}` that cannot finish FAILS the motion instead of clamping:
+/// 9.1 `999}` on `foo bar` leaves the cursor at byte 0 (the older pin
+/// assumed the last-char clamp; `}` and `{` return FAIL from findpar once an
+/// iteration cannot advance, and nv_paragraph clearopbeeps).
 #[test]
 fn huge_counts_stop_at_fixed_points() {
     let start = std::time::Instant::now();
@@ -289,8 +294,8 @@ fn huge_counts_stop_at_fixed_points() {
     assert_eq!(f.vim.cursor_offset(), 2);
     assert_eq!(
         f2.vim.cursor_offset(),
-        6,
-        "brace lands on the last char (cursor clamp)"
+        0,
+        "an unsatisfiable counted brace fails without moving"
     );
     assert_eq!(f3.vim.cursor_offset(), 0);
 }

@@ -715,3 +715,63 @@ fn visual_selection_kind_follows_the_object() {
     let f = common::edit("abc def\nghi jkl\n", 0, 0, &["<C-v>", "l", "a", "w", "d"]);
     assert_eq!(f.text(), "c def\nghi jkl\n", "block aw stays rectangular");
 }
+
+/// A counted sentence/paragraph motion fails as a WHOLE when a step cannot
+/// finish the count, and the cursor does not move (vim's `findsent`/
+/// `findpar` return FAIL, `nv_brace`/`nv_paragraph` clearopbeep). A
+/// non-advancing LAST unit is the normal way both reach the buffer end.
+///
+/// 9.1 oracle (`-s` typeahead, byte offsets via `line2byte`): on `a\nb\n`,
+/// `}` reaches 2 and `2}` fails (offset 0); on `a\nb\n\nc\n`, `2}` reaches
+/// the blank line and `3}` fails; `2)` on one sentence fails while `2)` on
+/// two sentences reaches the second.
+#[test]
+fn counted_sentence_and_paragraph_motions_fail_whole() {
+    let f = common::edit("a\nb\n", 0, 0, &["}"]);
+    assert_eq!(f.cursor(), 2, "}} reaches the next line");
+    let f = common::edit("a\nb\n", 0, 0, &["2", "}"]);
+    assert_eq!(f.cursor(), 0, "2}} fails without moving");
+
+    let f = common::edit("a\nb\n\nc\n", 0, 0, &["2", "}"]);
+    assert_eq!(f.cursor(), 5, "2}} reaches the blank line");
+    let f = common::edit("a\nb\n\nc\n", 0, 0, &["3", "}"]);
+    assert_eq!(f.cursor(), 0, "3}} fails without moving");
+
+    let f = common::edit("foo\n", 0, 0, &["2", ")"]);
+    assert_eq!(f.cursor(), 0, "2) on a single sentence fails");
+    let f = common::edit("foo. bar\n", 0, 0, &["2", ")"]);
+    assert_eq!(f.cursor(), 7, "2) reaches the second sentence");
+    let f = common::edit("foo. bar\n", 0, 0, &["3", ")"]);
+    assert_eq!(f.cursor(), 0, "3) fails without moving");
+
+    // the failed motion cancels a pending operator instead of acting over
+    // the partial walk
+    let f = common::edit("abc def\njkl mno\n", 0, 0, &["2", "g", "U", "}"]);
+    assert_eq!(f.text(), "abc def\njkl mno\n", "2gU}} is a no-op");
+}
+
+/// A case operator over the empty exclusive region at column 0 still swaps
+/// text: `op_tilde` dec()s the non-inclusive end first, so on the first line
+/// the region is the character under the cursor, and on a later line it is
+/// the whole line. `d0`/`y0` stay empty no-ops.
+///
+/// 9.1 oracle (`:w!` byte check): `gU0`/`g~0` on `abc` → `Abc`;
+/// `GgU0` on `abc`/`def` → `DEF`; `gU0` at column 2 → `ABc`.
+#[test]
+fn case_operator_at_column_zero_swaps_text() {
+    let f = common::edit("abc\n", 0, 0, &["g", "U", "0"]);
+    assert_eq!(f.text(), "Abc\n");
+    let f = common::edit("abc\n", 0, 0, &["g", "~", "0"]);
+    assert_eq!(f.text(), "Abc\n");
+    let f = common::edit("ABC\n", 0, 0, &["g", "u", "0"]);
+    assert_eq!(f.text(), "aBC\n");
+    let f = common::edit("abc\n", 0, 2, &["g", "U", "0"]);
+    assert_eq!(f.text(), "ABc\n", "col 2 above a non-empty span");
+    let f = common::edit("abc\ndef\n", 1, 0, &["g", "U", "0"]);
+    assert_eq!(f.text(), "abc\nDEF\n", "later line takes the whole line");
+
+    let f = common::edit("abc\n", 0, 0, &["d", "0"]);
+    assert_eq!(f.text(), "abc\n", "d0 is still a no-op");
+    let f = common::edit("abc\n", 0, 0, &["y", "0"]);
+    assert_eq!(f.text(), "abc\n", "y0 is still a no-op");
+}

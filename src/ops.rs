@@ -1050,10 +1050,11 @@ pub fn apply(
             format_lines(vim, ctx, span.start, last_line);
         }
         Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13 => {
-            let text = ctx.buf.slice(span.start..span.end);
+            let range = case_op_range(ctx.buf, span);
+            let text = ctx.buf.slice(range.clone());
             let mapped = case_mapped_text(op, &text);
-            vim.edit_replace(ctx, span.start..span.end, &mapped);
-            vim.land_cursor(ctx.buf, span.start);
+            vim.edit_replace(ctx, range.clone(), &mapped);
+            vim.land_cursor(ctx.buf, range.start);
         }
     }
     // The final off-the-newline clamp is for BLOCK cursors only: an operator
@@ -1062,6 +1063,35 @@ pub fn apply(
     if !matches!(vim.mode, Mode::Insert | Mode::Replace) {
         vim.cursor.offset = clamp_cursor(ctx.buf, vim.cursor.offset);
     }
+}
+
+/// The region a case operator swaps.
+///
+/// `op_tilde` in vim `dec()`s the end of a non-inclusive region BEFORE the
+/// swap loop, so an EMPTY exclusive region at column 0 ends up on the
+/// previous line's last character and the loop then covers the current LINE.
+/// On the buffer's first line `dec()` fails and only the character under the
+/// cursor is swapped. 9.1 oracle: `gU0` on `abc` writes `Abc`; at column 0 of
+/// a later line it uppercases that whole line. `d0`/`y0` are untouched (they
+/// keep the empty-region no-op).
+fn case_op_range(buf: &dyn crate::buffer::VimBuffer, span: &OpSpan) -> std::ops::Range<usize> {
+    if span.linewise || span.end > span.start {
+        return span.start..span.end;
+    }
+    let len = buf.len();
+    let start = span.start.min(len);
+    if start == 0 {
+        if start == len || buf.char_at(start) == Some('\n') {
+            return start..start;
+        }
+        let end = crate::buffer::next_grapheme_offset(buf, start).unwrap_or(start);
+        return start..end;
+    }
+    let line = buf.offset_to_line(start);
+    if start > buf.line_start(line) {
+        return start..start;
+    }
+    start..buf.line_end(line)
 }
 
 /// The `~` per-char case swap. Multi-char case mappings exist (ß ↔ SS), so
