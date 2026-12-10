@@ -1429,6 +1429,8 @@ impl VimState {
             self.search.pattern = Some(pattern.to_owned());
             self.search.forward = !backward;
             self.search.last_matches = matches.clone();
+            self.search.matches_generation = Some(self.edit_generation);
+            self.search.matches_pattern = Some(pattern.to_owned());
             // mirror into `@/` like every other search (PROC)
             self.regs().store_search(pattern);
             let first = matches
@@ -1457,6 +1459,11 @@ impl VimState {
         // written and a later `n` continues it (`:1,/pat/d` then `n`).
         if let Some(pattern) = range_search {
             self.search.pattern = Some(pattern.clone());
+            // the range ran through this pattern, so the cached match set is
+            // for the OLD pattern: a later `n` must rescan (`ensure_cached_matches`
+            // keys on the (generation, pattern) pair)
+            self.search.matches_generation = None;
+            self.search.matches_pattern = None;
             self.regs().store_search(pattern);
         }
         let line = line.trim();
@@ -2907,7 +2914,7 @@ impl VimState {
                 return Err("E16: Invalid range".to_owned());
             }
             Ok(Addr {
-                line: current.unwrap_or(cursor_line),
+                line: current.or(anchor).unwrap_or(cursor_line),
                 pattern,
             })
         }
@@ -3018,8 +3025,20 @@ impl VimState {
         // the pattern of the LAST search address in the range, reported so
         // the caller can arm `@/` and `n` like vim's range `searchit`
         let mut last_search_pattern: Option<String> = None;
-        for part in range_part.split([',', ';']) {
-            let part = part.trim();
+        // `,` and `;` both separate addresses, but only `;` moves the cursor
+        // to the first address before the second is evaluated — a search
+        // after a COMMA starts from where the cursor was (`:1,/foo/d` on
+        // line 3 finds the foo BELOW line 3; 9.1 oracle), while after a
+        // SEMICOLON it starts from the previous address (`:1;/foo/d` finds
+        // the foo below line 1).
+        let mut part_start = 0usize;
+        let mut after_semicolon = false;
+        loop {
+            let (part_end, separator) = match range_part[part_start..].find([',', ';']) {
+                Some(i) => (part_start + i, Some(range_part.as_bytes()[part_start + i])),
+                None => (range_part.len(), None),
+            };
+            let part = range_part[part_start..part_end].trim();
             // An EMPTY address defaults to the cursor line, on either side
             // of the comma (`:,3d` = `.,3d`, `:2,d` = `2,.d` — 9.1 probes).
             // A LEADING `+n`/`-n` with no address bases at the CURSOR line
@@ -3035,13 +3054,24 @@ impl VimState {
             if base_str == "%" {
                 addresses.push(0);
                 addresses.push(last);
+                match separator {
+                    Some(b';') => after_semicolon = true,
+                    Some(_) => after_semicolon = false,
+                    None => break,
+                }
+                part_start = part_end + 1;
                 continue;
             }
-            // the SEARCH anchor is the PREVIOUS address in the chain
-            // (`:2,/pat/d` searches from line 2, not the cursor — vim's
-            // get_address "When search follows another address, start from
-            // there")
-            let addr = base_line(base_str, addresses.last().copied(), vim, ctx)?;
+            // vim's get_address keeps its running line in a LOCAL: only
+            // segments inside ONE address (`:2/pat/`) chain from the previous
+            // segment. Across a separator only `;` (which moves the cursor)
+            // anchors the next address.
+            let anchor = if after_semicolon {
+                addresses.last().copied()
+            } else {
+                None
+            };
+            let addr = base_line(base_str, anchor, vim, ctx)?;
             if addr.pattern.is_some() {
                 last_search_pattern = addr.pattern.clone();
             }
@@ -3052,6 +3082,12 @@ impl VimState {
             // old blanket E16 fired even here, audit F9); COMMANDS validate
             // below.
             addresses.push(value);
+            match separator {
+                Some(b';') => after_semicolon = true,
+                Some(_) => after_semicolon = false,
+                None => break,
+            }
+            part_start = part_end + 1;
         }
         match addresses.as_slice() {
             [] => Err("E16: Invalid range".to_owned()),
@@ -4609,6 +4645,7 @@ impl VimState {
         if args.trim() == "all&" {
             self.options.reset_all();
             self.search.matches_generation = None;
+            self.search.matches_pattern = None;
             return;
         }
         if args.trim() == "all" {
@@ -4675,12 +4712,14 @@ impl VimState {
         // noic` immediately re-renders the hlsearch match set)
         if applied {
             self.search.matches_generation = None;
+            self.search.matches_pattern = None;
         }
         if search_rules_changed {
             if let Some(pattern) = self.search.pattern.clone() {
                 let matches = search::all_matches(self, ctx.buf, &pattern);
                 self.search.last_matches = matches.clone();
                 self.search.matches_generation = Some(self.edit_generation);
+                self.search.matches_pattern = Some(pattern);
                 if self.options.hlsearch {
                     ctx.host.set_search_highlights(
                         &crate::search::published_highlights(&matches, None),
@@ -4739,7 +4778,10 @@ impl VimState {
                 Some(current) if self.options.set_boolean(name, !current) => Ok(Some(search_rule)),
                 // `:set ts!` / `:set foo!`: not a toggleable boolean →
                 // vim's E518, quoting the typed token
-                _ => Err(self.unknown_set_option(ctx, arg)),
+                _ => {
+                    self.unknown_set_option(ctx, arg)?;
+                    unreachable!("unknown_set_option always fails")
+                }
             };
         }
         if let Some(name) = arg.strip_prefix("inv") {
@@ -4748,14 +4790,14 @@ impl VimState {
             // the prefix is probed through bool_option, not stripped blindly.
             return match self.options.bool_option(name) {
                 Some(current) if self.options.set_boolean(name, !current) => Ok(Some(search_rule)),
-                _ => Err(self.unknown_set_option(ctx, arg)),
+                _ => self.unknown_set_option(ctx, arg),
             };
         }
         if let Some(name) = arg.strip_prefix("no") {
             return if self.options.set_boolean(name, false) {
                 Ok(Some(search_rule))
             } else {
-                Err(self.unknown_set_option(ctx, arg))
+                self.unknown_set_option(ctx, arg)
             };
         }
         if let Some((name, op, operand)) = crate::options::split_set_operator(arg) {
@@ -4772,7 +4814,7 @@ impl VimState {
                     }
                 };
             }
-            return Err(self.unknown_set_option(ctx, arg));
+            return self.unknown_set_option(ctx, arg);
         }
         if let Some((name, value)) = arg.split_once('=') {
             // A KNOWN numeric option with a bad value reports vim's
@@ -4789,7 +4831,7 @@ impl VimState {
                     }
                 };
             }
-            return Err(self.unknown_set_option(ctx, arg));
+            return self.unknown_set_option(ctx, arg);
         }
         if let Some(name) = arg
             .strip_suffix("&vim")
@@ -4812,7 +4854,7 @@ impl VimState {
         if self.options.set_boolean(arg, true) {
             return Ok(Some(search_rule));
         }
-        Err(self.unknown_set_option(ctx, arg))
+        self.unknown_set_option(ctx, arg)
     }
 
     /// `:set {name}?` — report the live value, or E518 quoting `typed` for an
@@ -4824,14 +4866,18 @@ impl VimState {
         // nofoo?`, not the stripped `nofoo`).
         match self.options.describe(name) {
             Some(text) => ctx.host.status_message(&text),
-            None => self.unknown_set_option(ctx, typed),
+            None => {
+                let _ = self.unknown_set_option(ctx, typed);
+            }
         }
     }
 
     /// vim's `E518: Unknown option: {arg}`, reported on the message channel
-    /// so the rest of the `:set` line does not run.
-    fn unknown_set_option(&mut self, ctx: &mut Ctx, arg: &str) {
+    /// so the rest of the `:set` line does not run. Returns the `Err(())`
+    /// the option parsers propagate.
+    fn unknown_set_option(&mut self, ctx: &mut Ctx, arg: &str) -> Result<Option<bool>, ()> {
         self.report_error(ctx, &format!("E518: Unknown option: {arg}"));
+        Err(())
     }
 
     /// `'modifiable'` lives on the engine, not in [`crate::options::Options`],
