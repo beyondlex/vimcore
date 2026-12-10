@@ -1831,7 +1831,12 @@ pub fn join_lines(vim: &mut VimState, ctx: &mut Ctx, count: usize, literal: bool
 /// Advance over up to `count` grapheme clusters (emoji and combining-mark
 /// sequences move atomically), never crossing `limit` — normally the line
 /// end. Returns the new offset, which may be short of `count` steps.
-fn advance_graphemes(buf: &dyn VimBuffer, offset: usize, count: usize, limit: usize) -> usize {
+pub(crate) fn advance_graphemes(
+    buf: &dyn VimBuffer,
+    offset: usize,
+    count: usize,
+    limit: usize,
+) -> usize {
     let mut o = offset;
     for _ in 0..count {
         match crate::buffer::next_grapheme_offset(buf, o) {

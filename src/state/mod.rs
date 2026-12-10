@@ -5354,16 +5354,33 @@ impl VimState {
             // reuse)
             NormalCmd::SubstituteChar => {
                 let count = self.take_total_count();
-                let register = self.register.take();
+                let count_chars = count;
                 let gen = self.edit_generation;
-                self.begin_edit();
-                ops::delete_chars(self, ctx, count, false, register);
+                // Route through the Change operator like `S`/`C`/`cw`: the
+                // charwise span is the `x` region (count chars, never past
+                // the line end) and `ops::apply(Change)` runs the deletion
+                // under the same kind of edit that `cw` does. The bare
+                // `delete_chars` path left `last_change` as a plain `x`:
+                // `.` after `sX<Esc>` deleted again instead of typing X.
+                let start = self.cursor.offset;
+                let line_end = ctx.buf.line_end(ctx.buf.offset_to_line(start));
+                let end = ops::advance_graphemes(ctx.buf, start, count_chars, line_end);
+                let span = ops::OpSpan {
+                    start,
+                    end,
+                    linewise: false,
+                };
+                if span.end > span.start {
+                    self.begin_edit();
+                    ops::apply(self, ctx, Operator::Change, &span, self.register);
+                } else {
+                    self.start_insert(ctx, InsertKind::Change);
+                }
                 // the delete half failing (empty line) still beeps like a
                 // failed `x`, but the insert half runs (vim same)
                 if self.edit_generation == gen {
                     self.note_bell(ctx);
                 }
-                self.start_insert(ctx, InsertKind::Change);
                 self.bump_if_edited(ctx, gen);
             }
             // S: clear [count] lines' content but keep the lines themselves

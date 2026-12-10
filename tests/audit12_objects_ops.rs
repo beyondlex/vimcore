@@ -814,3 +814,43 @@ fn visual_yank_lands_on_the_selection_start() {
     assert_eq!(f.cursor(), 0, "Vj~ lands on column 1");
     assert_eq!(f.text(), "  ABC\n  DEF\n");
 }
+
+/// `s` repeats through `.` like every other change: the recorded change must
+/// be a CHANGE, not a bare `x`. The engine's `s` ran `delete_chars` outside
+/// the Change operator, so `.` after `sX<Esc>` deleted another character
+/// (`XXb` on `abc`) instead of typing X (`XbX`).
+///
+/// 9.1 oracle (`-n -es -S` + `normal!`): `sX<Esc>w.` on `abc` → `XbX`;
+/// `2sX<Esc>` → `Xc` (register `ab`, charwise); `$sX<Esc>` → `abX`;
+/// `sX<Esc>u` → `abc`; `sX<Esc>` on an empty first line → `X` with a bell.
+#[test]
+fn substitute_char_repeats_and_registers_like_change() {
+    let mut f = Fixture::new("abc\n");
+    f.feed(["s"]);
+    f.type_text("X");
+    f.feed(["<Esc>", "w", "."]);
+    assert_eq!(f.text(), "XbX\n", "`.` repeats the insert half of `s`");
+
+    let mut f = Fixture::new("abc\n");
+    f.feed(["2", "s"]);
+    f.type_text("X");
+    f.feed(["<Esc>"]);
+    assert_eq!(f.text(), "Xc\n", "2s replaces two characters");
+    assert_eq!(
+        unnamed(&f),
+        Some(("ab".to_owned(), RegisterKind::Charwise)),
+        "the deleted pair lands in the unnamed register"
+    );
+
+    let mut f = Fixture::new("abc\n");
+    f.feed(["$", "s"]);
+    f.type_text("X");
+    f.feed(["<Esc>"]);
+    assert_eq!(f.text(), "abX\n", "$s changes the last character only");
+
+    let mut f = Fixture::new("abc\n");
+    f.feed(["s"]);
+    f.type_text("X");
+    f.feed(["<Esc>", "u"]);
+    assert_eq!(f.text(), "abc\n", "one undo restores delete + insert");
+}
