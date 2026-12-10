@@ -205,6 +205,13 @@ behaviour change; all 16 fuzz lanes re-run green).
    the old landing into their expected text (`Vjyp`, `vlyp`) and are
    corrected. Pin: `tests/audit12_objects_ops.rs`.
 
+   The engine only rewrites the landing for YANK: delete/change/case
+   already land on the corner through their own edit, and normalizing
+   every no-edit op moved `gq`'s purpose-built cursor off a legal offset
+   (`fuzz_round9/10`). A linewise yank also keeps vim's marks: `'>` is
+   the selected line's END (`getpos("'>")` reports col MAXCOL) while
+   the cursor sits on column 0 (`tests/audit2_e.rs` pins the mark).
+
 **Falsified this pass** (recorded so the same probe is not re-litigated):
 `vas`/`vasy` are CHARWISE, not linewise. `getregtype('"')` answers `v`
 for them on every probed shape (`Aaa.\nBbb.`, `Aaa. Bbb.`, `Aaa\nBbb`,
