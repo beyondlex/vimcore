@@ -684,3 +684,34 @@ fn outer_sentence_count_crosses_paragraphs() {
         "Pa2: `2yas` takes the blank line too"
     );
 }
+
+/// A text object rewrites the live Visual selection KIND, because vim's
+/// finders set `VIsual_mode` themselves (`src/textobject.c`): `current_par`
+/// forces 'V' while the word/sentence/quote/block finders force 'v'. A
+/// Ctrl-V selection is left rectangular.
+///
+/// 9.1 oracle (`-s` typeahead, buffer written with `:w!`): on
+/// `abc def ghi\njkl mno\n`, `Vawd` leaves `def ghi\njkl mno\n` and `Viwd`
+/// leaves ` def ghi\njkl mno\n`; on `abc def\nghi jkl\n\nthird\n`, `vapd`
+/// leaves `third\n` and `Vipd` leaves `\nthird\n`.
+#[test]
+fn visual_selection_kind_follows_the_object() {
+    let f = common::edit("abc def ghi\njkl mno\n", 0, 0, &["V", "a", "w", "d"]);
+    assert_eq!(f.text(), "def ghi\njkl mno\n", "Vaw is charwise");
+
+    let f = common::edit("abc def ghi\njkl mno\n", 0, 0, &["V", "i", "w", "d"]);
+    assert_eq!(f.text(), " def ghi\njkl mno\n", "Viw is charwise");
+
+    let f = common::edit("abc def\nghi jkl\n\nthird\n", 0, 0, &["v", "a", "p", "d"]);
+    assert_eq!(f.text(), "third\n", "vap is linewise");
+
+    let f = common::edit("abc def\nghi jkl\n\nthird\n", 0, 0, &["V", "i", "p", "d"]);
+    assert_eq!(f.text(), "\nthird\n", "Vip keeps the blank line");
+
+    let f = common::edit("x (a b) y\nz\n", 0, 0, &["V", "i", "(", "d"]);
+    assert_eq!(f.text(), "x () y\nz\n", "Vi( is charwise");
+
+    // block visual keeps the rectangle: `aw` never escapes it
+    let f = common::edit("abc def\nghi jkl\n", 0, 0, &["<C-v>", "l", "a", "w", "d"]);
+    assert_eq!(f.text(), "c def\nghi jkl\n", "block aw stays rectangular");
+}

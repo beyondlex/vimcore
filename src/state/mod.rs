@@ -4741,6 +4741,25 @@ impl VimState {
                             self.note_bell(ctx);
                             return ProcessOutcome::Consumed;
                         };
+                        // vim's object finders rewrite the selection KIND
+                        // (src/textobject.c): `current_par` forces 'V' and
+                        // every other finder forces 'v' (a Ctrl-V selection
+                        // keeps its rectangle). Without this `Vaw` deleted
+                        // the whole line and `vap` stayed charwise (9.1
+                        // oracle: `Vawd` on "abc def"/"jkl mno" leaves
+                        // "def"; `vapd` deletes the whole paragraph).
+                        if !matches!(
+                            self.mode,
+                            Mode::Visual {
+                                kind: VisualKind::Block
+                            }
+                        ) {
+                            let kind = match object {
+                                crate::objects::TextObject::Paragraph { .. } => VisualKind::Line,
+                                _ => VisualKind::Char,
+                            };
+                            self.mode = Mode::Visual { kind };
+                        }
                         self.visual_anchor = Some(span.start);
                         let end = span.end.min(ctx.buf.len());
                         // an EMPTY object range (vi( on `()`) collapses to a
