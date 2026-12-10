@@ -139,6 +139,23 @@ fn clipboard_paste_falls_back_to_named_slot() {
     );
 }
 
+/// `"*` is the other spelling of the system clipboard: vim routes it to the
+/// same selection register as `"+`, so a host exposing one clipboard must see
+/// both. It used to pass `is_read_valid` and then touch nothing.
+#[test]
+fn star_register_roundtrips_through_the_host_clipboard() {
+    let mut f = Fixture::new("hello\nworld\n");
+    f.feed(["\"", "*", "y", "y"]);
+    assert_eq!(f.host.clipboard.as_deref(), Some("hello\n"));
+    f.feed(["j", "\"", "*", "p"]);
+    assert_eq!(f.text(), "hello\nworld\nhello\n");
+
+    let mut g = Fixture::new("abc\n");
+    g.host.clipboard = Some("XYZ".to_owned());
+    g.feed(["\"", "*", "p"]);
+    assert_eq!(g.text(), "aXYZbc\n", "\"*p reads the host clipboard");
+}
+
 // ---- the sentence objects is/as (T4) ---------------------------------------
 
 /// PROBE T4a: `dis` stops at the sentence terminator -- with the cursor on the A

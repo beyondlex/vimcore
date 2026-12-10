@@ -1,6 +1,6 @@
 //! Registers: `"a`-`"z`, the unnamed register, the yank register `"0`,
 //! the numbered delete ring `"1`-`"9`, the small-delete register `"-`,
-//! the clipboard register `"+` and the blackhole `"_`.
+//! the clipboard registers `"+`/`"*` and the blackhole `"_`.
 
 use crate::host::VimHost;
 use std::collections::HashMap;
@@ -38,6 +38,9 @@ pub struct Registers {
 pub const UNNAMED: char = '"';
 pub const BLACKHOLE: char = '_';
 pub const CLIPBOARD: char = '+';
+/// `"*` — vim's other system-clipboard register. The host exposes one
+/// clipboard, so the engine aliases both spellings onto it.
+pub const SELECTION: char = '*';
 pub const SMALL_DELETE: char = '-';
 pub const YANK: char = '0';
 /// `".` — the last inserted text (audit D1)
@@ -180,7 +183,7 @@ pub(crate) fn ensure_linewise_terminator(mut text: String) -> String {
 /// [`Registers::get_for_paste`] (which reads the HOST clipboard) never saw,
 /// and `"+p` pasted stale external content instead.
 pub fn sync_clipboard_host(host: &mut dyn VimHost, name: Option<char>, text: &str) {
-    if name == Some(CLIPBOARD) {
+    if matches!(name, Some(CLIPBOARD | SELECTION)) {
         host.clipboard_write(text);
     }
 }
@@ -235,7 +238,7 @@ impl Registers {
                     kind: RegisterKind::Charwise,
                 })
             }
-            CLIPBOARD => host
+            CLIPBOARD | SELECTION => host
                 .clipboard_read()
                 .filter(|text| !text.is_empty())
                 .map(|text| Register {
@@ -256,7 +259,7 @@ impl Registers {
                 // named-slot mirror that [`crate::ops`] keeps in sync — the
                 // old code read ONLY the host side, so a yank into `+`
                 // vanished into a slot no paste could reach
-                .or_else(|| self.get(CLIPBOARD).cloned()),
+                .or_else(|| self.get(name).cloned()),
             _ => self.get(name).cloned(),
         }
     }
