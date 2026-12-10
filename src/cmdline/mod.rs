@@ -238,24 +238,6 @@ impl Cmdline {
     }
 }
 
-#[cfg(test)]
-mod scan_unescaped_tests {
-    use super::VimState;
-
-    #[test]
-    fn reports_the_shortest_unescaped_terminator_including_it() {
-        assert_eq!(VimState::scan_unescaped("ab/cd", '/'), Some(3));
-        // a backslash quotes the next char, so `\/` is not a terminator
-        assert_eq!(VimState::scan_unescaped("a\\/b/c", '/'), Some(5));
-        // a trailing escape quotes nothing, and there is no terminator left
-        assert_eq!(VimState::scan_unescaped("a\\/", '/'), None);
-        assert_eq!(VimState::scan_unescaped("", '/'), None);
-        // multibyte before the delimiter: the length is in BYTES
-        assert_eq!(VimState::scan_unescaped("中/尾", '/'), Some(4));
-        assert_eq!(VimState::scan_unescaped("a?b", '?'), Some(2));
-    }
-}
-
 /// The literal byte `<C-v>` inserts for a key (`:h c_CTRL-V` quotes "the
 /// next non-digit key literally"): printable chars and space/tab as
 /// themselves, the common named keys as their control bytes.
@@ -4893,5 +4875,23 @@ impl VimState {
             ModifiableArg::Toggle => self.set_modifiable(!self.modifiable),
             ModifiableArg::Reset => self.set_modifiable(true),
         }
+    }
+}
+
+#[cfg(test)]
+mod scan_unescaped_tests {
+    use super::VimState;
+
+    #[test]
+    fn reports_the_shortest_unescaped_terminator_including_it() {
+        assert_eq!(VimState::scan_unescaped("ab/cd", '/'), Some(3));
+        // a backslash quotes the next char, so `\/` is not a terminator
+        assert_eq!(VimState::scan_unescaped("a\\/b/c", '/'), Some(5));
+        // a trailing escape quotes nothing, and there is no terminator left
+        assert_eq!(VimState::scan_unescaped("a\\/", '/'), None);
+        assert_eq!(VimState::scan_unescaped("", '/'), None);
+        // multibyte before the delimiter: the length is in BYTES
+        assert_eq!(VimState::scan_unescaped("中/尾", '/'), Some(4));
+        assert_eq!(VimState::scan_unescaped("a?b", '?'), Some(2));
     }
 }
