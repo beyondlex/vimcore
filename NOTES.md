@@ -157,12 +157,45 @@ behaviour change; all 16 fuzz lanes re-run green).
    `first_non_blank` to key on, so it answered the buffer end (`:2` on
    `"foo\n   "` → byte 7, and `x` there did nothing). vim 9.1 parks on the
    last visible char (col 3). The blank-line branch now runs for a line end
-   with or without the terminator. Pin: `tests/review_pass8.rs`.
+   with or without the terminator. Pin:
+   `tests/parity_round4.rs::linewise_moves_land_on_last_char_of_noeol_blank_line`.
 2. `"*` is a clipboard spelling alongside `"+`, but only `+` was special
    cased in `get_for_paste`/`sync_clipboard_host`: `"*yy` never reached the
    host clipboard and `"*p` could not read an external one. Both spellings
    now alias the single host clipboard (`SELECTION`). Pin:
-   `tests/review_pass8.rs`.
+   `tests/parity_round17.rs::star_register_roundtrips_through_the_host_clipboard`.
+
+### Motion / search / Ex sweep (same pass)
+
+1. A counted `}`/`{`/`)`/`(` walk fails WHOLE when an iteration cannot
+   advance, as vim's `findpar`/`findsent` return FAIL and
+   `nv_findpar`/`nv_brace` cancel the motion. Only a non-advancing LAST
+   unit stays a success (`2}` on `"a\nb"` leaves the cursor put; `}` on
+   `"foo bar"` still clamps to the last char). The four count loops now
+   share `motions::repeated_boundary` instead of each re-implementing the
+   fixed-point guard; the old `999}` pin that assumed the last-char clamp
+   was corrected against the oracle. Pins: `tests/audit12_objects_ops.rs`,
+   `tests/parity_round15.rs`.
+2. Case operators over an empty exclusive region follow `op_tilde`: the
+   non-inclusive end is `dec()`ed first, so `gU0` on `"abc"` gives `"Abc"`
+   and at column 0 of a later line uppercases that line. `d0`/`y0` stay
+   empty no-ops. Pin: `tests/audit12_objects_ops.rs`.
+3. The match cache is keyed by `(generation, pattern)`: an Ex range search
+   swaps the active pattern without an edit, and the generation-only check
+   answered `n`/`N`/`gn` from the previous pattern's list. The same commit
+   fixes the range anchor: a search after a COMMA starts at the cursor,
+   after a SEMICOLON at the previous address (`get_address` keeps its
+   running line local to one address). Pin:
+   `tests/audit20_search_address.rs`.
+4. A `V` selection is not sticky through a text object: vim's finders set
+   `VIsual_mode` themselves (`current_par` forces `V`, the word/quote/
+   sentence/block finders force `v`, `<C-v>` stays rectangular), so `Vaw`
+   deletes a word and `vap` takes the paragraph linewise. Pin:
+   `tests/audit12_objects_ops.rs`.
+5. One scan now both detects and strips the inline `\c`/`\C` flags; the
+   previous two-scan pair disagreed on escapes, so `\[` opened a bogus
+   bracket set and `/\[foo\c` reached RE2 unfixed (E486). Pin:
+   `tests/audit11_inline_case.rs`.
 
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #4 (2026-12-02, four parallel audits + oracle re-verification; regression pins in `tests/bughunt_arch_probe.rs`, `tests/audit1{0,1,2}_*.rs`, `tests/review_regressions.rs`)
 
