@@ -637,7 +637,10 @@ fn visual_line_v() {
     // `Vj y` yanks linewise; `p` puts below the cursor line
     let mut f = Fixture::at(MULTI, 0, 0);
     f.feed(["V", "j", "y", "p"]);
-    assert_eq!(f.text(), "alpha\nbeta\nalpha\nbeta\ngamma\ndelta\n");
+    // vim 9.1: the Visual yank leaves the cursor on the TOP line, so `p` puts
+    // the register directly under `alpha` (the old expectation assumed the
+    // cursor had stayed on the selection's second line)
+    assert_eq!(f.text(), "alpha\nalpha\nbeta\nbeta\ngamma\ndelta\n");
 }
 
 // ---- search: Enter reaching the prompt through the text path -----------------
@@ -765,16 +768,20 @@ fn cjk_put_repeats_stay_on_char_boundaries() {
     // then inserted mid-char (which the rope host turned into an append at
     // buffer end).
     let mut f = Fixture::at("三四五\n", 0, 0);
-    f.feed(["v", "l", "y"]); // yank 三四; cursor back on 四 (byte 3)
+    f.feed(["v", "l", "y"]); // yank 三四; cursor back on 三 (the selection start)
     f.feed(["p"]);
-    assert_eq!(f.text(), "三四三四五\n");
-    assert_eq!(f.cursor(), 9); // START of the second 四 (was 11, mid-char)
+    // vim 9.1 `vlyp` = 三三四四五: the charwise put splices AFTER the cursor
+    // char (三), so the register's own 三 follows it.
+    assert_eq!(f.text(), "三三四四五\n");
+    // vim 9.1 `vlyp` parks on display col 7 = the pasted 四 (byte 6), never
+    // mid-character
+    assert_eq!(f.cursor(), 6);
     f.feed(["p"]);
-    assert_eq!(f.text(), "三四三四三四五\n");
-    assert_eq!(f.cursor(), 15);
+    assert_eq!(f.text(), "三三四三四四五\n");
+    assert_eq!(f.cursor(), 12);
     f.feed(["p"]);
-    assert_eq!(f.text(), "三四三四三四三四五\n");
-    assert_eq!(f.cursor(), 21);
+    assert_eq!(f.text(), "三三四三四三四四五\n");
+    assert_eq!(f.cursor(), 18);
 }
 
 #[test]

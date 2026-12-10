@@ -4933,6 +4933,22 @@ impl VimState {
             }
         } else {
             ops::apply(self, ctx, op, &span, self.register);
+            // vim normalizes the cursor onto the operator's TOP-LEFT corner
+            // before running a Visual op (`ops.c`: `curwin->w_cursor =
+            // oap->start` after start/end are ordered). Delete/change land
+            // there through the edit; an op with no edit to carry the move
+            // (`vlly`, `Vjy`, and the `~`/`U` family) kept the selection end.
+            // The linewise corner is column 0 here: the first-non-blank
+            // landing belongs to `>`/`<` alone (`Vj>` → col 3, `Vj~` → col 1).
+            // `yy`/`yG` in NORMAL mode are untouched (they stay put).
+            if span.end > span.start {
+                self.cursor.offset = if matches!(kind, crate::mode::VisualKind::Line) {
+                    ctx.buf.line_start(ctx.buf.offset_to_line(span.start))
+                } else {
+                    span.start
+                };
+                self.cursor.desired_col = None;
+            }
         }
         // an operator that entered insert mode (visual `c`) keeps its group
         // open so deletion + typing undo as one step

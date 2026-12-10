@@ -775,3 +775,42 @@ fn case_operator_at_column_zero_swaps_text() {
     let f = common::edit("abc\n", 0, 0, &["y", "0"]);
     assert_eq!(f.text(), "abc\n", "y0 is still a no-op");
 }
+
+/// A Visual operator normalizes the cursor to the selection's top-left corner
+/// before it runs (`ops.c`: `curwin->w_cursor = oap->start`), and a yank has
+/// no edit to carry that move afterwards. The engine stayed on the selection
+/// end, so a Visual yank left the cursor one character short of vim's.
+///
+/// 9.1 oracle: `vlly` on `abcd` → col 1; `v3ly` on `abcd` → col 1;
+/// `vll~`/`vllU`/`vllp` also land on col 1; a LINEWISE operator lands on
+/// COLUMN 1 of the top line (`Vjy` on two indented lines → col 1; the
+/// first-non-blank landing belongs to `>`/`<` alone), while `yy`/`yG` never
+/// move.
+#[test]
+fn visual_yank_lands_on_the_selection_start() {
+    let f = common::edit("abcd\n", 0, 0, &["v", "l", "l", "y"]);
+    assert_eq!(f.cursor(), 0, "vlly returns to the selection start");
+    let f = common::edit("abcd\n", 0, 0, &["v", "3", "l", "y"]);
+    assert_eq!(f.cursor(), 0, "v3ly returns to the selection start");
+
+    // a backward selection's start is its TOP-LEFT corner, whichever end the
+    // anchor was on
+    let mut f = Fixture::at("abcd\n", 0, 3);
+    f.feed(["v", "h", "h", "y"]);
+    assert_eq!(f.cursor(), 1, "vhhy from col 4 lands on the lower end");
+
+    // linewise: column 1 of the TOP selected line (not the first non-blank)
+    let f = common::edit("  abc\n  def\n", 0, 0, &["V", "j", "y"]);
+    assert_eq!(f.cursor(), 0, "Vjy lands on column 1 of the top line");
+
+    // the normal-mode linewise rule is untouched (`yy` stays put)
+    let mut g = Fixture::at("abc\ndef\n", 1, 1);
+    g.feed(["y", "y"]);
+    assert_eq!(g.cursor(), 5, "yy never moves");
+
+    // a linewise op with no edit of its own lands on column 1 of the top
+    // line — NOT the first non-blank (`>`/`<` are the exception)
+    let f = common::edit("  abc\n  def\n", 0, 0, &["V", "j", "~"]);
+    assert_eq!(f.cursor(), 0, "Vj~ lands on column 1");
+    assert_eq!(f.text(), "  ABC\n  DEF\n");
+}
