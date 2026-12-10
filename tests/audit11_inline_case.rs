@@ -158,6 +158,26 @@ fn a_case_flag_inside_a_bracket_set_is_not_an_override() {
     );
 }
 
+/// An ESCAPED bracket is a literal `[`, so it never opens a set and a later
+/// `\c` is a real flag. Oracle (`:set noic` on `x [FOO`): `/\[foo\c` jumps to
+/// the `[` (col 3); treating the escape as a set opener left `\c` in the
+/// automaton, RE2 rejected it and the search reported E486.
+#[test]
+fn an_escaped_bracket_does_not_swallow_a_case_flag() {
+    let mut f = Fixture::new("x [FOO\nx [foo\n");
+    ex(&mut f, "set noic");
+    let mut keys: Vec<String> = vec!["/".into()];
+    keys.extend("\\[foo\\c".chars().map(|c| c.to_string()));
+    keys.push("<CR>".into());
+    f.feed(keys);
+    assert_eq!(f.cursor(), 2, "the uppercase row matched at its `[`");
+    assert!(
+        !f.host.statuses.iter().any(|s| s.contains("E486")),
+        "the flag must be stripped, statuses {:?}",
+        f.host.statuses
+    );
+}
+
 /// The flag survives as TYPED in the search register and in the stored pattern
 /// (`@/`, `<C-r>/`, and a later `n` must re-derive the same automaton).
 /// Oracle: `:set noic` on `Alpha\nbeta\nALPHA\n`, `j/alpha\c<CR>` → cursor 3:1

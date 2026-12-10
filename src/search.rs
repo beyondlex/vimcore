@@ -267,44 +267,66 @@ pub fn compile(vim: &VimState, pattern: &str) -> RegexBuilder {
 ///
 /// Returns `None` when the pattern carries neither flag.
 pub fn inline_case_flag(pattern: &str) -> Option<bool> {
+    inline_case_pattern(pattern).map(|(_, forced)| forced)
+}
+
+/// The single scan behind both [`inline_case_flag`] and the stripped pattern
+/// handed to RE2: walk the pattern once, removing the `\c`/`\C` escapes that
+/// sit outside a bracket set and remembering the case mode they force.
+///
+/// Escapes are consumed as a unit, so `\[` is a literal bracket (it must not
+/// open a set, or a later `\c` would look "inside" and survive into RE2,
+/// which rejects it) and `\\c` is a literal backslash plus `c`. Inside a set
+/// the flag bytes are left alone — RE2 then reports its own escape error,
+/// the documented search-dialect divergence.
+///
+/// Returns `None` when neither flag appears (callers skip the allocation).
+fn inline_case_pattern(pattern: &str) -> Option<(String, bool)> {
     let mut in_class = false;
+    // a `]` (or `^` before it) directly after `[` is a literal class member,
+    // not the terminator: `[]]` is a class containing `]`
+    let mut class_first = false;
     let mut insensitive = false;
     let mut sensitive = false;
-    let bytes = pattern.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            // an escape pair is skipped whole, which is what makes `\\c`
-            // (literal backslash + c) invisible to the flag scan
-            b'\\' => {
-                if i + 1 < bytes.len() {
-                    if !in_class {
-                        match bytes[i + 1] {
-                            b'c' => insensitive = true,
-                            b'C' => sensitive = true,
-                            _ => {}
-                        }
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                None => out.push('\\'),
+                Some(next) => match next {
+                    'c' if !in_class => insensitive = true,
+                    'C' if !in_class => sensitive = true,
+                    _ => {
+                        out.push('\\');
+                        out.push(next);
                     }
-                    i += 2;
-                } else {
-                    i += 1;
-                }
+                },
             }
-            b'[' => {
-                in_class = true;
-                i += 1;
-            }
-            b']' => {
-                in_class = false;
-                i += 1;
-            }
-            _ => i += 1,
+            class_first = false;
+            continue;
         }
+        if !in_class {
+            if c == '[' {
+                in_class = true;
+                class_first = true;
+            }
+        } else if class_first && (c == '^' || c == ']') {
+            // a leading `^` keeps the "literal `]` may follow" state; a
+            // leading `]` IS a literal member (`[]]` closes at the second)
+            class_first = c == '^';
+        } else {
+            class_first = false;
+            if c == ']' {
+                in_class = false;
+            }
+        }
+        out.push(c);
     }
     if insensitive {
-        Some(true)
+        Some((out, true))
     } else if sensitive {
-        Some(false)
+        Some((out, false))
     } else {
         None
     }
@@ -328,49 +350,16 @@ pub fn inline_case_flag(pattern: &str) -> Option<bool> {
 /// (documented divergence: the engine's RE2 search dialect).
 fn builder(pattern: &str, case_insensitive: bool) -> RegexBuilder {
     let stripped;
-    let (text, case_insensitive) = match inline_case_flag(pattern) {
+    let (text, case_insensitive) = match inline_case_pattern(pattern) {
         None => (pattern, case_insensitive),
-        Some(inline) => {
-            stripped = strip_inline_case_flags(pattern);
-            (stripped.as_ref(), inline)
+        Some((text, forced)) => {
+            stripped = text;
+            (stripped.as_str(), forced)
         }
     };
     let mut builder = RegexBuilder::new(text);
     builder.case_insensitive(case_insensitive).multi_line(true);
     builder
-}
-
-/// The [`inline_case_flag`] scan again, this time REMOVING the flag escapes
-/// outside a bracket set (every other byte is copied verbatim). Only called
-/// when the scan found a flag, so a pattern without one pays nothing.
-fn strip_inline_case_flags(pattern: &str) -> String {
-    let mut out = String::with_capacity(pattern.len());
-    let mut in_class = false;
-    let mut chars = pattern.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.peek() {
-                Some('\\') => {
-                    out.push_str("\\\\");
-                    chars.next();
-                }
-                Some('c' | 'C') if !in_class => {
-                    // the flag belongs to the engine, not to the automaton
-                    chars.next();
-                }
-                Some(_) => out.push('\\'),
-                None => out.push('\\'),
-            }
-            continue;
-        }
-        match c {
-            '[' => in_class = true,
-            ']' => in_class = false,
-            _ => {}
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// [`compile`]'s builder plus `.build()`, using the case mode the options imply.
