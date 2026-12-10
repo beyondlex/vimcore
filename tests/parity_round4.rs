@@ -94,6 +94,19 @@ fn linewise_moves_land_on_last_char_of_blank_lines() {
     assert_eq!(f.vim.cursor_offset(), 0, "empty line keeps the line start");
 }
 
+/// The same line WITHOUT a trailing newline (a `noeol` host buffer): there is
+/// no `\n` to key the blank-line branch on, and the old guard answered the
+/// buffer end, one past the last space (vim 9.1: `:2` → col 3, byte 6).
+#[test]
+fn linewise_moves_land_on_last_char_of_noeol_blank_line() {
+    let mut f = Fixture::new("foo\n   ");
+    f.feed([":", "2", "<CR>"]);
+    assert_eq!(f.vim.cursor_offset(), 6, ":2 lands on the last space");
+
+    let f = edit("foo\n   ", 1, 0, &["x"]);
+    assert_eq!(f.text(), "foo\n  ", "x deletes a real character");
+}
+
 /// vim probe: `I` on `"   "` types AFTER the blanks (`"   Z"`), while a plain
 /// `i` at `^` inserts before the last space (`"  Z "`).
 #[test]

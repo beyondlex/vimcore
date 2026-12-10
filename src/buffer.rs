@@ -101,11 +101,13 @@ pub trait VimBuffer {
         while at < end && self.char_at(at).is_some_and(is_cluster_continuation) {
             at += self.char_at(at).map_or(1, |c| c.len_utf8());
         }
-        if at == end && end > start && self.char_at(end) == Some('\n') {
-            // whitespace-only line: park on the last VISIBLE char — walk
-            // back off any trailing continuation run first (a line of
-            // spaces + a combining mark ends in a mark; parking there
-            // would put the cursor mid-cluster)
+        if at == end && end > start {
+            // whitespace-only line (with or without a final newline): park on
+            // the last VISIBLE char — walk back off any trailing continuation
+            // run first (a line of spaces + a combining mark ends in a mark;
+            // parking there would put the cursor mid-cluster). The noeol
+            // final line hits the same rule: vim 9.1 `:2` on "foo\n   "
+            // lands on the last space, not one past the buffer end.
             let mut p = end;
             while let Some(prev) = self.prev_char_offset(p) {
                 if prev < start {
