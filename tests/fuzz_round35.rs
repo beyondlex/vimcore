@@ -17,8 +17,7 @@
 
 mod common;
 
-use common::{xorshift, Fixture};
-use vimcore::buffer::VimBuffer;
+use common::{check_fixture_invariants, xorshift, Fixture};
 use vimcore::state::Ctx;
 
 const SEEDS: u64 = 48;
@@ -326,44 +325,6 @@ fn reset_when_idle(f: &mut Fixture, seed: u64) -> bool {
     true
 }
 
-fn invariants_hold(f: &Fixture) -> Result<(), String> {
-    let buf = &f.buf;
-    let len = buf.len();
-    let text = f.text();
-    if buf.line_count() == 0 {
-        return Err("line_count == 0".into());
-    }
-    let cur = f.vim.cursor.offset;
-    if cur > len || !text.is_char_boundary(cur) {
-        return Err(format!(
-            "cursor {cur} unaddressable (len={len}) in {text:?}"
-        ));
-    }
-    for (name, off) in f.vim.marks.items() {
-        let o = off.min(len);
-        let o = (0..=o)
-            .rev()
-            .find(|i| text.is_char_boundary(*i))
-            .unwrap_or(0);
-        if buf.offset_to_line(o) >= buf.line_count() {
-            return Err(format!("mark {name} at {o} past last line (len={len})"));
-        }
-    }
-    for hl in f
-        .host
-        .highlights
-        .iter()
-        .chain(f.host.current_highlight.iter())
-    {
-        if hl.end > len || !text.is_char_boundary(hl.start) || !text.is_char_boundary(hl.end) {
-            return Err(format!(
-                "highlight {hl:?} unaddressable (len={len}) in {text:?}"
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn report_panic(
     guard: &Result<(), std::boxed::Box<dyn std::any::Any + std::marker::Send>>,
     seed: u64,
@@ -449,7 +410,7 @@ fn fuzz_round35_ex_assembly_and_weird_buffers_hold_invariants() {
                         panic!("PANIC seed={seed} round={round} key={k}: {msg}\ntrace: {trace:?}");
                     }
                 }
-                if let Err(e) = invariants_hold(&f) {
+                if let Err(e) = check_fixture_invariants(&f) {
                     panic!("seed={seed} round={round}: {e}\ntrace: {trace:?}");
                 }
             }

@@ -362,6 +362,24 @@ pub fn xorshift(state: &mut u64) -> u64 {
     x
 }
 
+/// 64-bit LCG shared by the fuzz lanes that want an LCG rather than
+/// [`xorshift`] (rounds 23-25 carried three byte-identical copies).
+pub struct Lcg(pub u64);
+
+impl Lcg {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+
+    pub fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+}
+
 /// Assert a byte offset is addressable in `text`: within bounds and on a
 /// char boundary (the buffer end counts as a boundary).
 pub fn assert_addressable(what: &str, off: usize, text: &str, ctx: &str) {
@@ -399,6 +417,48 @@ pub fn assert_fixture_addressable(f: &Fixture, context: &str) {
             "{context}: highlight {hl:?} unaddressable in {text:?}"
         );
     }
+}
+
+/// Whole-engine invariant shared by the fuzz lanes (rounds 20/33/35/36 each
+/// carried a byte-identical copy): the cursor, every mark and every published
+/// highlight must be addressable in the current text, and the host must see
+/// at least one line.
+pub fn check_fixture_invariants(f: &Fixture) -> Result<(), String> {
+    let buf = &f.buf;
+    let len = buf.len();
+    let text = f.text();
+    if buf.line_count() == 0 {
+        return Err("line_count == 0".into());
+    }
+    let cur = f.vim.cursor.offset;
+    if cur > len || !text.is_char_boundary(cur) {
+        return Err(format!(
+            "cursor {cur} unaddressable (len={len}) in {text:?}"
+        ));
+    }
+    for (name, off) in f.vim.marks.items() {
+        let o = off.min(len);
+        let o = (0..=o)
+            .rev()
+            .find(|i| text.is_char_boundary(*i))
+            .unwrap_or(0);
+        if buf.offset_to_line(o) >= buf.line_count() {
+            return Err(format!("mark {name} at {o} past last line (len={len})"));
+        }
+    }
+    for hl in f
+        .host
+        .highlights
+        .iter()
+        .chain(f.host.current_highlight.iter())
+    {
+        if hl.end > len || !text.is_char_boundary(hl.start) || !text.is_char_boundary(hl.end) {
+            return Err(format!(
+                "highlight {hl:?} unaddressable (len={len}) in {text:?}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub fn edit(initial: &str, line: usize, col: usize, keys: &[&str]) -> Fixture {

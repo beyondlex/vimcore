@@ -13,8 +13,7 @@
 
 mod common;
 
-use common::{xorshift, Fixture};
-use vimcore::buffer::VimBuffer;
+use common::{check_fixture_invariants, ex, xorshift, Fixture};
 use vimcore::key::Key;
 use vimcore::state::Ctx;
 
@@ -131,43 +130,6 @@ fn buffer_reset_when_idle(f: &mut Fixture, seed: u64) -> bool {
     true
 }
 
-fn invariants_hold(f: &Fixture) -> Result<(), String> {
-    let buf = &f.buf;
-    let len = buf.len();
-    let text = f.text();
-    if buf.line_count() == 0 {
-        return Err("line_count == 0".into());
-    }
-    let cur = f.vim.cursor.offset;
-    if cur > len || !text.is_char_boundary(cur) {
-        return Err(format!("cursor {cur} unaddressable (len={len})"));
-    }
-    for (name, off) in f.vim.marks.items() {
-        let o = off.min(len);
-        let o = (0..=o)
-            .rev()
-            .find(|i| text.is_char_boundary(*i))
-            .unwrap_or(0);
-        if buf.offset_to_line(o) >= buf.line_count() {
-            return Err(format!("mark {name} at {o} past last line"));
-        }
-    }
-    // Rendering contract: every highlight range the host receives must be directly sliceable
-    for hl in f
-        .host
-        .highlights
-        .iter()
-        .chain(f.host.current_highlight.iter())
-    {
-        if hl.end > len || !text.is_char_boundary(hl.start) || !text.is_char_boundary(hl.end) {
-            return Err(format!(
-                "highlight {hl:?} unaddressable (len={len}) in {text:?}"
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// One command-line burst: prompt + several malicious chars + a finishing key.
 fn cmdline_burst(f: &mut Fixture, rng: &mut u64, prompt: char, trace: &mut Vec<String>) {
     let mut keys: Vec<String> = vec![prompt.to_string()];
@@ -198,12 +160,6 @@ fn cmdline_burst(f: &mut Fixture, rng: &mut u64, prompt: char, trace: &mut Vec<S
 }
 
 /// Feed one Ex line character by character (`:` + chars + Enter).
-fn feed_ex(f: &mut Fixture, line: &str) {
-    let mut keys: Vec<String> = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
-}
 
 #[test]
 fn fuzz_round20_cmdline_face_holds_invariants() {
@@ -239,7 +195,7 @@ fn fuzz_round20_cmdline_face_holds_invariants() {
                     trace.push(format!("feed {k}"));
                     f.feed([k]);
                 }
-                if let Err(e) = invariants_hold(&f) {
+                if let Err(e) = check_fixture_invariants(&f) {
                     panic!("seed={seed} round={round}: {e}\ntrace: {trace:?}");
                 }
             }
@@ -253,7 +209,7 @@ fn fuzz_substitute_count_never_slides_start_upward() {
     for n in [1usize, 2, 3, 7, 8, 9, 10, 11, 99, 1_000_000] {
         for start in 0..10usize {
             let mut f = Fixture::new("a1\na2\na3\na4\na5\na6\na7\na8\na9\na10\n");
-            feed_ex(&mut f, &format!("{}s/a/X/{}", start + 1, n));
+            ex(&mut f, &format!("{}s/a/X/{}", start + 1, n));
             let changed = f.text().lines().filter(|l| l.starts_with('X')).count();
             // vim model: from the start line, min(n, remaining) lines get changed, all ≥ start
             let expect = (start..start + n).take_while(|&i| i < 10).count();

@@ -15,15 +15,8 @@
 
 mod common;
 
-use common::{assert_fixture_addressable, Fixture};
+use common::{assert_fixture_addressable, ex, Fixture, Lcg};
 use vimcore::key::{Key, KeyKind, Modifiers};
-
-fn feed_ex(f: &mut Fixture, line: &str) {
-    let mut keys: Vec<String> = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
-}
 
 // ---- 1. hostile argument surfaces of :set / :sort ----------------------------
 
@@ -74,7 +67,7 @@ fn fuzz_set_surface() {
         for (si, arg) in SET_ALPHABET.iter().enumerate() {
             let mut f = Fixture::new(target);
             let context = format!("target#{ti} set {arg:?} (s{si})");
-            feed_ex(&mut f, &format!("set {arg}"));
+            ex(&mut f, &format!("set {arg}"));
             assert_fixture_addressable(&f, &context);
             // after the option-surface barrage, n/ search cache must not panic on mismatch
             f.feed(["*", "n", "N"]);
@@ -83,7 +76,7 @@ fn fuzz_set_surface() {
         // combination: stuff many items into one :set; a mid-way failure must truncate
         // (nothing after E518/E521 executes)
         let mut f = Fixture::new(target);
-        feed_ex(&mut f, "set ts=8 ts= sw=2 foo ts=16");
+        ex(&mut f, "set ts=8 ts= sw=2 foo ts=16");
         assert_fixture_addressable(&f, "set combo");
         assert!(
             f.vim.options.tabstop == 4 || f.vim.options.tabstop == 8,
@@ -98,7 +91,7 @@ fn fuzz_sort_surface() {
         for (fi, flags) in SORT_FLAGS.iter().enumerate() {
             let mut f = Fixture::new(target);
             let context = format!("target#{ti} sort {flags:?} (f{fi})");
-            feed_ex(&mut f, &format!("%sort{flags}"));
+            ex(&mut f, &format!("%sort{flags}"));
             assert_fixture_addressable(&f, &context);
             // after sorting reorders lines, changelist/jumplist must stay addressable
             f.feed(["g", ";", "g", ";"]);
@@ -114,21 +107,6 @@ fn fuzz_ex_set_and_sort_argument_surfaces_hold_invariants() {
 }
 
 // ---- 2. random interleaving of host events (IME commit/undo/macro) with keys --
-
-/// Simple LCG: deterministic pseudo-random (no external dependency).
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n.max(1) as u64) as usize
-    }
-}
 
 /// Key pool: covers the editing surface, the prompt surface, and char-arg commands.
 const KEY_POOL: &[&str] = &[
@@ -165,7 +143,7 @@ fn ime_commit(f: &mut Fixture) {
     if len == 0 {
         return;
     }
-    let mut r = Rng(len as u64 | 1);
+    let mut r = Lcg(len as u64 | 1);
     let start = text.floor_char_boundary(r.below(len + 1));
     let end = text.floor_char_boundary(r.below(len + 1));
     let (s, e) = (start.min(end), start.max(end));
@@ -176,7 +154,7 @@ fn ime_commit(f: &mut Fixture) {
 
 #[test]
 fn fuzz_host_events_interleaved_with_keys_hold_invariants() {
-    let mut rng = Rng(0x005E_ED23);
+    let mut rng = Lcg(0x005E_ED23);
     for round in 0..300 {
         let mut f = Fixture::new("foo bar\n中a文\nbaz qux\n");
         f.vim
@@ -190,8 +168,8 @@ fn fuzz_host_events_interleaved_with_keys_hold_invariants() {
                     f.feed([key]);
                 }
                 8 => {
-                    let ex = EX_POOL[rng.below(EX_POOL.len())];
-                    feed_ex(&mut f, ex);
+                    let line = EX_POOL[rng.below(EX_POOL.len())];
+                    ex(&mut f, line);
                 }
                 9 => ime_commit(&mut f),
                 10 => {

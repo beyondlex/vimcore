@@ -20,15 +20,8 @@
 
 mod common;
 
-use common::{assert_fixture_addressable, Fixture};
+use common::{assert_fixture_addressable, ex, Fixture};
 use vimcore::key::Key;
-
-fn feed_ex(f: &mut Fixture, line: &str) {
-    let mut keys: Vec<String> = vec![":".to_owned()];
-    keys.extend(line.chars().map(|c| c.to_string()));
-    keys.push("<CR>".to_owned());
-    f.feed(keys);
-}
 
 /// Hostile replacement-string alphabet: escape pairs (\r \n \\ \/) interleaved with bare
 /// metacharacters.
@@ -55,7 +48,7 @@ fn fuzz_substitute_replacement_escapes_hold_line_addressing() {
             for (ri, rep) in REPL_ALPHABET.iter().enumerate() {
                 let mut f = Fixture::new(target);
                 let context = format!("target#{i} s/{pat}/{rep}/ (p{pi} r{ri})");
-                feed_ex(&mut f, &format!("%s/{pat}/{rep}/g"));
+                ex(&mut f, &format!("%s/{pat}/{rep}/g"));
                 assert_fixture_addressable(&f, &context);
                 // after line splitting run n/N + highlight re-publish once more — the
                 // line-number-cache mismatch surface
@@ -64,7 +57,7 @@ fn fuzz_substitute_replacement_escapes_hold_line_addressing() {
                 // marks addressable (the adjust_replace surface after split-line edits)
                 f.feed(["g", "g"]);
                 f.feed(["m", "a"]);
-                feed_ex(&mut f, "%s/a/b/g");
+                ex(&mut f, "%s/a/b/g");
                 assert_fixture_addressable(&f, &context);
             }
         }
@@ -76,12 +69,12 @@ fn fuzz_substitute_replacement_escapes_hold_line_addressing() {
 #[test]
 fn substitute_line_split_cursor_lands_post_split() {
     let mut f = Fixture::new("aaa\nbbb\n");
-    feed_ex(&mut f, "%s/a/\\r/");
+    ex(&mut f, "%s/a/\\r/");
     assert_eq!(f.text(), "\naa\nbbb\n");
     assert_eq!(f.line(), 1, "cursor on the post-split 'aa' line");
 
     let mut g = Fixture::new("aaa\nbbb\n");
-    feed_ex(&mut g, "%s/a/\\r/g");
+    ex(&mut g, "%s/a/\\r/g");
     assert_eq!(g.text(), "\n\n\n\nbbb\n");
     assert_eq!(g.line(), 3, "cursor on the 4th line (last split slot)");
 
@@ -89,7 +82,7 @@ fn substitute_line_split_cursor_lands_post_split() {
     // inside the replaced line; the cursor lands on the last line of the post-split
     // replaced region (vim 9.1 probe: line(".") = 4)
     let mut h = Fixture::new("keep1\naba\nkeep2\n");
-    feed_ex(&mut h, "2s/a/\\r/g");
+    ex(&mut h, "2s/a/\\r/g");
     assert_eq!(h.text(), "keep1\n\nb\n\nkeep2\n");
     assert_eq!(h.line(), 3);
 }
@@ -98,7 +91,7 @@ fn substitute_line_split_cursor_lands_post_split() {
 #[test]
 fn substitute_nul_replacement_keeps_addressing() {
     let mut f = Fixture::new("foo bar");
-    feed_ex(&mut f, "s/o/X\\nY/");
+    ex(&mut f, "s/o/X\\nY/");
     assert_eq!(f.text(), "fX\u{0}Yo bar");
     // cursor/marks/highlights stay addressable on text containing NUL
     f.feed(["g", "g", "m", "a"]);
@@ -155,7 +148,7 @@ fn ampersand_repeats_splitting_substitute_once() {
     // & ignores the stored range (vim 9.1 probe: :1s + move + & acts on the current
     // line), and replays exactly once (already-split lines stay put)
     let mut f = Fixture::new("aba\naba\n");
-    feed_ex(&mut f, "1s/a/\\r/");
+    ex(&mut f, "1s/a/\\r/");
     assert_eq!(f.text(), "\nba\naba\n");
     f.feed(["j", "j"]); // to line 3 (aba)
     f.feed(["&"]);
@@ -165,7 +158,7 @@ fn ampersand_repeats_splitting_substitute_once() {
     // line number, and a bare :s after a range-carrying store hit E492 outright.
     // :2s = 1-based line 2 (0-based 1, "ba") → split at the first a
     let mut g = Fixture::new("aba\naba\n");
-    feed_ex(&mut g, "1s/a/\\r/");
-    feed_ex(&mut g, "2s");
+    ex(&mut g, "1s/a/\\r/");
+    ex(&mut g, "2s");
     assert_eq!(g.text(), "\nb\n\naba\n");
 }

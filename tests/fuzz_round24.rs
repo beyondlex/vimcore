@@ -16,23 +16,8 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, Lcg};
 use vimcore::buffer::VimBuffer;
-
-/// Simple LCG: deterministic randomness (no external deps).
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n.max(1) as u64) as usize
-    }
-}
 
 /// Grapheme-cluster corpus lines: clusters at mid-line / line end / line start, including
 /// zero-width continuation chars.
@@ -193,7 +178,7 @@ fn assert_cursor_on_visible_char(f: &Fixture, context: &str) {
 
 #[test]
 fn fuzz_cluster_corpus_never_parks_cursor_on_zero_width_char() {
-    let mut rng = Rng(0x24_24_24_24);
+    let mut rng = Lcg(0x24_24_24_24);
     for (ci, corpus) in CLUSTER_CORPUS.iter().enumerate() {
         for round in 0..40 {
             let mut f = Fixture::new(corpus);
@@ -226,7 +211,7 @@ fn fuzz_cluster_corpus_never_parks_cursor_on_zero_width_char() {
 /// selections stay addressable.
 #[test]
 fn fuzz_visual_and_macro_on_cluster_corpus() {
-    let mut rng = Rng(0x24_C1A5_BEEF);
+    let mut rng = Lcg(0x24_C1A5_BEEF);
     for corpus in CLUSTER_CORPUS.iter() {
         for round in 0..25 {
             let mut f = Fixture::new(corpus);

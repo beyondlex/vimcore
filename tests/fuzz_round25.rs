@@ -20,23 +20,8 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, Lcg};
 use vimcore::buffer::VimBuffer;
-
-/// Simple LCG: deterministic randomness (no external dependencies).
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n.max(1) as u64) as usize
-    }
-}
 
 /// Line-boundary x cluster corpus: lone continuation chars adjacent to `\n` in various
 /// arrangements (the GB4 fix surface).
@@ -253,7 +238,7 @@ fn assert_cursor_on_visible_char(f: &Fixture, context: &str) {
 
 #[test]
 fn fuzz_boundary_corpus_never_parks_on_newline_or_mark() {
-    let mut rng = Rng(0x25_25_25_25);
+    let mut rng = Lcg(0x25_25_25_25);
     for (ci, corpus) in BOUNDARY_CORPUS.iter().enumerate() {
         for round in 0..60 {
             let mut f = Fixture::new(corpus);
@@ -286,7 +271,7 @@ fn fuzz_boundary_corpus_never_parks_on_newline_or_mark() {
 /// buffer must stay addressable.
 #[test]
 fn fuzz_boundary_corpus_operators_and_macros() {
-    let mut rng = Rng(0x25_B04D_C0DE);
+    let mut rng = Lcg(0x25_B04D_C0DE);
     for corpus in BOUNDARY_CORPUS.iter() {
         for round in 0..30 {
             let mut f = Fixture::new(corpus);
