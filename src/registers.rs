@@ -87,7 +87,7 @@ pub fn is_read_valid(name: char) -> bool {
         || READ_ONLY_SPECIALS.contains(&name)
         || matches!(
             name,
-            UNNAMED | BLACKHOLE | SMALL_DELETE | CLIPBOARD | '*' | '#'
+            UNNAMED | BLACKHOLE | SMALL_DELETE | CLIPBOARD | SELECTION | '#'
         )
 }
 
