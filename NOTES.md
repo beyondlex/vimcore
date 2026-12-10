@@ -196,6 +196,14 @@ behaviour change; all 16 fuzz lanes re-run green).
    previous two-scan pair disagreed on escapes, so `\[` opened a bogus
    bracket set and `/\[foo\c` reached RE2 unfixed (E486). Pin:
    `tests/audit11_inline_case.rs`.
+6. A Visual operator lands on the selection's TOP-LEFT corner: vim
+   normalizes the cursor onto `oap->start` before the op runs
+   (`ops.c`), so `vlly`/`v3ly`/`vhhy` end on col 1 and `Vjy`/`Vj~` on
+   col 1 of the top line. Delete/change already got there through the
+   edit itself; yank and the `~`/`U` family stayed on the selection
+   end. `>`/`<` keep their first-non-blank landing. Two pins had baked
+   the old landing into their expected text (`Vjyp`, `vlyp`) and are
+   corrected. Pin: `tests/audit12_objects_ops.rs`.
 
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #4 (2026-12-02, four parallel audits + oracle re-verification; regression pins in `tests/bughunt_arch_probe.rs`, `tests/audit1{0,1,2}_*.rs`, `tests/review_regressions.rs`)
 
