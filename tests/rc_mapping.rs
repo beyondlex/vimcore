@@ -43,13 +43,6 @@ fn user_style_three_key_leader_mapping_fires() {
 #[test]
 fn leader_mapping_parses_and_fires() {
     let cfg = vimcore::config::parse("noremap <Leader>d :action Foo<CR>");
-    eprintln!("mappings={}", cfg.mappings.len());
-    for m in &cfg.mappings {
-        eprintln!(
-            "class={:?} lhs={:?} rhs={:?} noremap={}",
-            m.class, m.lhs, m.rhs, m.noremap
-        );
-    }
     assert!(!cfg.mappings.is_empty(), "rc mappings should be parsed");
 
     let mut f = Fixture::new("hello\nworld\n");
@@ -57,12 +50,7 @@ fn leader_mapping_parses_and_fires() {
     f.host.viewport = (0, 30);
     f.vim.apply_config(&cfg);
     for k in ["\\", "d"] {
-        let r = feed_key(&mut f, Key::char(k.chars().next().unwrap()));
-        eprintln!(
-            "key {k} -> {r:?} mode={:?} cmdline={:?}",
-            f.vim.mode(),
-            f.vim.cmdline.buffer
-        );
+        feed_key(&mut f, Key::char(k.chars().next().unwrap()));
     }
     assert_eq!(
         f.host.actions.as_slice(),
