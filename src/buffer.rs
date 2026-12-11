@@ -278,6 +278,18 @@ pub fn floor_to_char_boundary(buf: &dyn VimBuffer, offset: usize) -> usize {
     offset
 }
 
+/// Floor both ends of a byte pair and normalize them to `(lo, hi)`.
+///
+/// Every range captured BEFORE an edit is replayed onto the post-edit text
+/// (marks, `'<`/`'>`, visual bounds): the bytes may have shifted mid-char,
+/// and a host-supplied pair can arrive reversed. One helper keeps the floor
+/// and the min/max in the same order everywhere.
+pub fn clamped_pair(buf: &dyn VimBuffer, a: usize, b: usize) -> (usize, usize) {
+    let a = floor_to_char_boundary(buf, a);
+    let b = floor_to_char_boundary(buf, b);
+    (a.min(b), a.max(b))
+}
+
 /// The start of the grapheme cluster CONTAINING byte `offset` (`offset`
 /// itself when it sits on a visible starter). A width-0 char at `offset`
 /// walks back to its base — except across a `\n` (GB4): a mark at a line

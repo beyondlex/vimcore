@@ -3854,14 +3854,8 @@ impl VimState {
     /// offsets.
     fn clamped_visual_bounds(&self, buf: &dyn VimBuffer) -> Option<(usize, usize, VisualKind)> {
         let (anchor, cursor, kind) = self.visual_selection()?;
-        let (lo, hi) = if anchor <= cursor {
-            (anchor, cursor)
-        } else {
-            (cursor, anchor)
-        };
-        let lo = crate::buffer::floor_to_char_boundary(buf, lo);
-        let hi = crate::buffer::floor_to_char_boundary(buf, hi);
-        Some((lo.min(hi), hi.max(lo), kind))
+        let (lo, hi) = crate::buffer::clamped_pair(buf, anchor, cursor);
+        Some((lo, hi, kind))
     }
 
     pub(crate) fn finish_visual_op(&mut self, ctx: &mut Ctx) {
@@ -3900,16 +3894,16 @@ impl VimState {
     /// (see `finish_visual_op`).
     fn write_pending_visual_marks(&mut self, ctx: &Ctx) {
         if let Some((lo, hi, kind)) = self.pending_visual_marks.take() {
-            let floor = |off: usize| crate::buffer::floor_to_char_boundary(ctx.buf, off);
-            let (lo, hi) = (floor(lo), floor(hi));
-            self.marks.last_visual = Some((lo.min(hi), hi.max(lo), kind));
+            let (lo, hi) = crate::buffer::clamped_pair(ctx.buf, lo, hi);
+            self.marks.last_visual = Some((lo, hi, kind));
             // the PRE-EDIT cursor rides the same edit funnels as the span,
             // landing on the post-edit coordinates of the same spot
             let cursor = self
                 .pending_visual_cursor
                 .take()
                 .unwrap_or(self.cursor.offset);
-            self.marks.last_visual_cursor = Some(floor(cursor));
+            self.marks.last_visual_cursor =
+                Some(crate::buffer::floor_to_char_boundary(ctx.buf, cursor));
         }
     }
 
