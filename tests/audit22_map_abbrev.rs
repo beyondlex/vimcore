@@ -115,9 +115,13 @@ fn iabbrev_expands_on_space_and_escape() {
     assert_eq!(f.text(), "bar x\n", "the longest LHS wins");
 }
 
-/// `:iunabbrev` removes the abbreviation (E119 for a missing one).
+/// `:iunabbrev` removes the abbreviation; a missing one is vim's E24
+/// ("No such abbreviation"), not the E119 argument-count error.
+///
+/// Oracle: vim 9.1 `:iunabbrev nope` → `E24: No such abbreviation`;
+/// `:iunabbrev` with no LHS → `E474: Invalid argument`.
 #[test]
-fn iunabbrev_removes_and_reports_e119() {
+fn iunabbrev_removes_and_reports_e24() {
     let mut f = Fixture::new("x\n");
     ex(&mut f, "iabbrev foo bar");
     ex(&mut f, "iunabbrev foo");
@@ -128,5 +132,60 @@ fn iunabbrev_removes_and_reports_e119() {
 
     let mut f = Fixture::new("x\n");
     ex(&mut f, "iunabbrev nope");
-    assert!(f.host.statuses.iter().any(|s| s.contains("E119")));
+    assert!(
+        f.host.statuses.iter().any(|s| s.contains("E24")),
+        "statuses = {:?}",
+        f.host.statuses
+    );
+
+    let mut f = Fixture::new("x\n");
+    ex(&mut f, "iunabbrev");
+    assert!(
+        f.host.statuses.iter().any(|s| s.contains("E474")),
+        "statuses = {:?}",
+        f.host.statuses
+    );
+}
+
+/// `!` is only an `EX_BANG` command on bare `:map`/`:noremap`/`:unmap`;
+/// every prefixed spelling and both abbreviation verbs are E477.
+///
+/// Oracle: vim 9.1 `:nmap!`, `:vmap!`, `:imap!`, `:nnoremap!`, `:nunmap!`,
+/// `:iunmap!`, `:iabbrev!` and `:iunabbrev!` all report
+/// `E477: No ! allowed`; `:map!`, `:noremap!` and `:unmap!` do not.
+#[test]
+fn bang_is_only_accepted_on_the_bare_map_family() {
+    for cmd in [
+        "nmap! Q l",
+        "vmap! Q l",
+        "imap! Q l",
+        "nnoremap! Q l",
+        "vnoremap! Q l",
+        "inoremap! Q l",
+        "nunmap! Q",
+        "vunmap! Q",
+        "iunmap! Q",
+        "iabbrev! foo bar",
+        "iunabbrev! foo",
+    ] {
+        let mut f = Fixture::new("x\n");
+        ex(&mut f, cmd);
+        assert!(
+            f.host.statuses.iter().any(|s| s.contains("E477")),
+            "`:{}` must be E477, statuses = {:?}",
+            cmd,
+            f.host.statuses
+        );
+    }
+
+    for cmd in ["map! Q l", "noremap! Q l", "unmap! Q"] {
+        let mut f = Fixture::new("x\n");
+        ex(&mut f, cmd);
+        assert!(
+            !f.host.statuses.iter().any(|s| s.contains("E477")),
+            "`:{}` accepts !, statuses = {:?}",
+            cmd,
+            f.host.statuses
+        );
+    }
 }

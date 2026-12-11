@@ -1614,12 +1614,10 @@ impl VimState {
                 ctx.host.request_close_forced(true);
                 return;
             }
-            // :undo / :redo — the Ex spellings of `u` / `<C-r>` (audit E8/E9;
-            // `:u`/`:un` stay E492 — vim's `:un` is the ambiguous
-            // :unabbreviate family, and `:red` is :redir's prefix)
-            // `:u`/`:un` are :undo abbreviations too (audit D7 — vim's
-            // abbreviation rule: any unambiguous prefix; `un` is
-            // unambiguous because this engine has no :unmap family)
+            // :undo / :redo — the Ex spellings of `u` / `<C-r>` (audit E8/E9).
+            // `:u` and `:un` are :undo abbreviations by vim's
+            // any-unambiguous-prefix rule (`:un` is not `:unabbreviate`:
+            // that family always starts `unab`). `:red` stays :redir's prefix.
             "undo" | "und" | "undo!" | "und!" | "u" | "u!" | "un" | "un!" => {
                 if !self.history_step(ctx, true) {
                     ctx.host.bell();
@@ -1698,8 +1696,10 @@ impl VimState {
         }
         // `:map`-family verbs install runtime mappings (the same store the
         // rc file fills). The SPECS table pairs each spelling with the mode
-        // classes it covers and whether it is the `noremap` half; `!` (which
-        // vim accepts on any spelling) adds Insert to the class set.
+        // classes it covers and whether it is the `noremap` half. `!` is an
+        // `EX_BANG` flag in vim's command table and only bare `:map`,
+        // `:noremap` and `:unmap` carry it (`:nmap!` is E477); on those it
+        // adds Insert to the class set (vim's `get_map_mode`).
         const MAP_SPECS: &[(&str, &[crate::keymap::ModeClass], bool)] = &[
             (
                 "noremap",
@@ -1727,8 +1727,12 @@ impl VimState {
             })
             .map(|spec| (*spec, &line[spec.0.len()..]))
         {
-            // `!` folds Insert into the class set on EVERY spelling (`:map!`,
-            // `:nmap!` — vim's ex_map `!`)
+            // `!` is only legal on the bare spellings (vim's ex_cmds.h
+            // EX_BANG: map, noremap, unmap) — `:nmap!`/`:vunmap!` are E477.
+            if rest.starts_with('!') && !matches!(spec.0, "map" | "noremap" | "unmap") {
+                self.report_error(ctx, &format!("E477: No ! allowed: {}{}", spec.0, rest));
+                return;
+            }
             let mut classes: Vec<ModeClass> = spec.1.to_vec();
             if rest.starts_with('!') && !classes.contains(&ModeClass::Insert) {
                 classes.push(ModeClass::Insert);
@@ -1757,7 +1761,7 @@ impl VimState {
             })
             .map(|spec| (*spec, &line[spec.0.len()..]))
         {
-            self.ex_abbrev(ctx, spelling.1, rest.trim_start());
+            self.ex_abbrev(ctx, spelling.0, spelling.1, rest.trim_start());
             return;
         }
         // vim's abbreviation rule applies to the whole buffer family:
@@ -4825,17 +4829,19 @@ impl VimState {
         }
     }
 
-    /// `:iabbrev [lhs rhs]` / `:iunabbrev lhs` (+ the `!` and `:ia`/`:iuna`
-    /// prefixes vim accepts). Bare `:iabbrev` lists nothing (same rule as
+    /// `:iabbrev [lhs rhs]` / `:iunabbrev lhs` (+ the `:ia`/`:iuna`
+    /// prefixes vim accepts). Abbreviation commands carry no `EX_BANG`, so a
+    /// `!` is E477; bare `:iabbrev` lists nothing (same rule as
     /// [`Self::ex_map`]).
-    fn ex_abbrev(&mut self, ctx: &mut Ctx, unmap: bool, rest: &str) {
-        let mut arg = rest;
-        if let Some(after) = arg.strip_prefix('!') {
-            arg = after.trim_start();
+    fn ex_abbrev(&mut self, ctx: &mut Ctx, spelling: &str, unmap: bool, rest: &str) {
+        if rest.starts_with('!') {
+            self.report_error(ctx, &format!("E477: No ! allowed: {spelling}{rest}"));
+            return;
         }
+        let arg = rest;
         if arg.trim().is_empty() {
             if unmap {
-                self.report_error(ctx, "E471: Argument required");
+                self.report_error(ctx, "E474: Invalid argument");
             } else {
                 ctx.host.status_message("No abbreviation found");
             }
@@ -4847,7 +4853,7 @@ impl VimState {
         };
         if unmap {
             if !self.remove_abbrev(lhs) {
-                self.report_error(ctx, &format!("E119: Not an abbreviation: {lhs}"));
+                self.report_error(ctx, &format!("E24: No such abbreviation: {lhs}"));
             }
             return;
         }

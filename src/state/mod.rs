@@ -1622,7 +1622,8 @@ impl VimState {
             .sort_by_key(|b| std::cmp::Reverse(b.0.chars().count()));
     }
 
-    /// Remove an `:iunabbrev`; returns whether it existed (vim E119 when not).
+    /// Remove an `:iunabbrev`; returns whether it existed (the command reports
+    /// vim's E24 when not).
     pub(crate) fn remove_abbrev(&mut self, lhs: &str) -> bool {
         let before = self.insert_abbrevs.len();
         self.insert_abbrevs.retain(|(l, _)| l != lhs);
