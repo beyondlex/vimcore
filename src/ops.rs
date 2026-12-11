@@ -2004,9 +2004,12 @@ pub fn replace_chars_from_neighbor(
         line - 1
     };
     // same DISPLAY column on the neighbor line (wide chars align like the
-    // terminal shows them, mirroring i_CTRL-E)
-    let mut col = crate::buffer::display_column(ctx.buf, start);
-    let src = crate::buffer::offset_for_display_column(ctx.buf, neighbor, col);
+    // terminal shows them, mirroring i_CTRL-E). vim's ins_copychar speaks
+    // VIRTUAL columns, so a leading TAB weighs 'tabstop' cells: `\tabc` +
+    // `r<C-E>` at ts=4 copies the neighbor's column-5 char, not column 2
+    // (9.1 oracle: ts=4 → 'e', ts=2 → 'c', ts=8 → beep).
+    let ts = vim.options.tabstop.max(1);
+    let mut col = crate::buffer::display_column_with(ctx.buf, start, ts);
     let neighbor_end = ctx.buf.line_end(neighbor);
 
     // Per-position pairing: the i-th grapheme of the cursor line takes the
@@ -2018,17 +2021,10 @@ pub fn replace_chars_from_neighbor(
     // `abcdef` + `abX`, `0ll2r<C-E>` → `abXdef` ('c'←'X', 'd' skipped), the
     // cursor lands on the last processed position 'd'. All skipped = no-op
     // (no edit, no bell, cursor unmoved).
-    //
-    // Past-the-column test: `offset_for_display_column` clamps an
-    // over-column query back to the last grapheme's start (that is the
-    // `j`/`|` motion landing semantics) — it cannot be used as "this column
-    // has a char"; use the coverage test instead (the char's display-column
-    // interval covers the target column).
     let mut replacements = String::new();
     let mut end = start;
     let mut last_pos_new_start = start;
     let mut any_replaced = false;
-    let mut nsrc = src;
     for _ in 0..count {
         if end >= cursor_line_end {
             return false;
@@ -2038,21 +2034,19 @@ pub fn replace_chars_from_neighbor(
             return false;
         }
         last_pos_new_start = start + replacements.len();
-        let covered = nsrc < neighbor_end
-            && match ctx.buf.char_at(nsrc) {
-                Some(c) => {
-                    let cs = crate::buffer::display_column(ctx.buf, nsrc);
-                    let w = crate::buffer::char_display_width(c);
-                    let on = cs <= col && col < cs + w;
-                    if on {
-                        replacements.push(c);
-                        nsrc += c.len_utf8();
-                        any_replaced = true;
-                    }
-                    on
-                }
-                None => false,
-            };
+        // Strict coverage: `offset_for_display_column` clamps an over-column
+        // query onto the last char (the `j`/`|` landing rule), which would
+        // keep copying that char forever.
+        let src = crate::buffer::char_offset_covering_column(ctx.buf, neighbor, col, ts)
+            .filter(|&o| o < neighbor_end);
+        let covered = match src.and_then(|o| ctx.buf.char_at(o).map(|c| (c, o))) {
+            Some((c, _)) => {
+                replacements.push(c);
+                any_replaced = true;
+                true
+            }
+            None => false,
+        };
         if !covered {
             // a skipped position keeps the cursor line's original char (spliced into the replacement string = text unchanged)
             replacements.push_str(&ctx.buf.slice(end..next));
@@ -2062,7 +2056,7 @@ pub fn replace_chars_from_neighbor(
         // cursor char's own display column (wide chars align to terminal
         // columns; vim's ++col is a byte-based quirk, generalized here by
         // display column)
-        col = crate::buffer::display_column(ctx.buf, end);
+        col = crate::buffer::display_column_with(ctx.buf, end, ts);
     }
     if !any_replaced {
         return true;

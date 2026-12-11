@@ -466,6 +466,35 @@ pub fn offset_for_display_column_with(
     o
 }
 
+/// Byte offset of the char whose display-column span covers `col` in `line`
+/// (TABs expand by `ts`). `None` when the line ends before `col`.
+///
+/// Unlike [`offset_for_display_column_with`], which CLAMPS an over-column
+/// query onto the last char (the `j`/`|` landing semantics), this is the
+/// strict "is there a character in this cell" test — vim's `ins_copychar`
+/// (used by `<C-e>`/`<C-y>` in both Insert and `r` mode).
+pub fn char_offset_covering_column(
+    buf: &dyn VimBuffer,
+    line: usize,
+    col: usize,
+    ts: usize,
+) -> Option<usize> {
+    let start = buf.line_start(line);
+    let end = buf.line_end(line);
+    let mut covered = 0usize;
+    let mut o = start;
+    while o < end {
+        let c = buf.char_at(o)?;
+        let w = char_display_width_at(c, covered, ts);
+        if covered <= col && col < covered + w {
+            return Some(o);
+        }
+        covered += w;
+        o += c.len_utf8();
+    }
+    None
+}
+
 /// Next grapheme boundary: trailing width-0 chars (combining marks,
 /// variation selectors) attach to the base char, and a ZWJ glues the next
 /// char into the same cluster (emoji families). A width-0 char whose LEFT

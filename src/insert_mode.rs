@@ -983,26 +983,13 @@ impl VimState {
         }
         let src = src as usize;
         let col = self.display_column_ts(ctx.buf, self.cursor.offset);
-        let ls = ctx.buf.line_start(src);
-        let end = ctx.buf.line_end(src);
-        // the source column must EXIST: offset_for_display_column clamps
-        // past-the-end onto the last char (`|` semantics), which made C-e
-        // re-copy the neighbor's last char forever
-        let mut width = 0usize;
-        let mut o = ls;
-        while o < end {
-            let Some(c) = ctx.buf.char_at(o) else { break };
-            width += crate::buffer::char_display_width_at(c, width, self.options.tabstop);
-            o += c.len_utf8();
-        }
-        if col >= width {
+        // the source column must EXIST (a clamped `|` landing would re-copy
+        // the neighbor's last char forever)
+        let Some(o) =
+            crate::buffer::char_offset_covering_column(ctx.buf, src, col, self.options.tabstop)
+        else {
             return;
-        }
-        let o =
-            crate::buffer::offset_for_display_column_with(ctx.buf, src, col, self.options.tabstop);
-        if o >= end {
-            return;
-        }
+        };
         if let Some(c) = ctx.buf.char_at(o) {
             self.insert_text_at_cursor(ctx, &c.to_string());
         }

@@ -731,10 +731,12 @@ pub fn prev_word_end(buf: &dyn VimBuffer, offset: usize, big: bool) -> usize {
     while let Some(prev) = buf.prev_char_offset(o) {
         o = prev;
         let Some(c) = buf.char_at(o) else { return o };
-        if c.is_whitespace() || is_cluster_continuation(c) {
+        if char_class(c) == Class::Blank || is_cluster_continuation(c) {
             // blanks AND continuation chars are never run ends: a mark
             // glued to the base before it would otherwise report itself
-            // as `ge`'s landing spot (mid-cluster parking)
+            // as `ge`'s landing spot (mid-cluster parking). The Blank test
+            // goes through the CLASS, not `is_whitespace`: a bare CR is
+            // Punct and `ge` must land on it (9.1 oracle on `ab\rcd`).
             continue;
         }
         let at_run_end = match buf.next_char_offset(o) {
