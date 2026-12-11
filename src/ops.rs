@@ -658,12 +658,12 @@ pub struct BlockSpan {
     /// One byte range per selected line, in line order.
     pub rows: Vec<Range<usize>>,
     /// The `$` spelling was used inside the block selection: the block
-    /// covers each selected row from column 0 to its own content end —
-    /// the anchor column is IGNORED, rows carry whole lines, and vim's
-    /// 9.1 probes show delete/yank both treat them that way (`jll$d`
-    /// empties the covered lines from col 0; the yank register holds the
-    /// UNPADDED row texts). The flag rides along so the yank skips its
-    /// rectangle padding and block `A` skips its append-column pads.
+    /// extends each selected row to its own content end. The LEFT edge is
+    /// still the anchor column (`col_lo`), not column 0: 9.1 oracle — a block
+    /// anchored at col 3, then `j$d` on `abcdef`/`gh` deletes cols 3-6 of
+    /// row 1 and nothing of the short row 2. The yank holds the UNPADDED row
+    /// texts. The flag rides along so the yank skips its rectangle padding
+    /// and block `A` skips its append-column pads.
     pub dollar: bool,
 }
 
@@ -844,7 +844,21 @@ fn merges_following_line_break(buf: &dyn VimBuffer, span: &OpSpan) -> bool {
     !span.linewise
         && buf.char_at(span.end) == Some('\n')
         && matches!(buf.char_at(span.start), Some(c) if c.is_whitespace())
-        && buf.slice(span.start..span.end).contains('\n')
+        && contains_newline(buf, span.start, span.end)
+}
+
+/// Does `[start, end)` hold a `\n`? Walks chars instead of materializing the
+/// range as a fresh String — this runs on every charwise delete/change.
+fn contains_newline(buf: &dyn VimBuffer, start: usize, end: usize) -> bool {
+    let mut o = start;
+    while o < end {
+        match buf.char_at(o) {
+            Some('\n') => return true,
+            Some(c) => o += c.len_utf8(),
+            None => return false,
+        }
+    }
+    false
 }
 
 pub fn apply(
