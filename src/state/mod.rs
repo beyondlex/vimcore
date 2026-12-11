@@ -6253,16 +6253,21 @@ impl VimState {
                         ctx.buf.offset_to_line(anchor),
                         ctx.buf.offset_to_line(cursor),
                     );
+                    // block corners are VIRTUAL columns: TABs expand by
+                    // 'tabstop' (the same rule as block D/C and g<C-a>)
+                    let ts = self.options.tabstop.max(1);
                     let (a_col, c_col) = (
-                        crate::buffer::display_column(ctx.buf, anchor),
+                        crate::buffer::display_column_with(ctx.buf, anchor, ts),
                         self.block_cursor_col
-                            .unwrap_or_else(|| crate::buffer::display_column(ctx.buf, cursor)),
+                            .unwrap_or_else(|| {
+                                crate::buffer::display_column_with(ctx.buf, cursor, ts)
+                            }),
                     );
-                    self.visual_anchor = Some(crate::buffer::offset_for_display_column(
-                        ctx.buf, c_line, a_col,
+                    self.visual_anchor = Some(crate::buffer::offset_for_display_column_with(
+                        ctx.buf, c_line, a_col, ts,
                     ));
                     self.cursor.offset =
-                        crate::buffer::offset_for_display_column(ctx.buf, a_line, c_col);
+                        crate::buffer::offset_for_display_column_with(ctx.buf, a_line, c_col, ts);
                     // the anchor lands CLAMPED on a short row — its virtual
                     // column must survive in the field or the next span read
                     // re-derives a narrower block (audit E1 case C)
@@ -6302,16 +6307,22 @@ impl VimState {
                     ctx.buf.offset_to_line(anchor),
                     ctx.buf.offset_to_line(cursor),
                 );
+                // block edges are VIRTUAL columns (TABs expand by 'tabstop');
+                // a ts=1 read lands the swapped corner on the wrong char in a
+                // tab-indented row (same family as the block D/C/g<C-a> pins)
+                let ts = self.options.tabstop.max(1);
                 let (a_col, c_col) = (
-                    crate::buffer::display_column(ctx.buf, anchor),
+                    crate::buffer::display_column_with(ctx.buf, anchor, ts),
                     self.block_cursor_col
-                        .unwrap_or_else(|| crate::buffer::display_column(ctx.buf, cursor)),
+                        .unwrap_or_else(|| {
+                            crate::buffer::display_column_with(ctx.buf, cursor, ts)
+                        }),
                 );
-                self.visual_anchor = Some(crate::buffer::offset_for_display_column(
-                    ctx.buf, a_line, c_col,
+                self.visual_anchor = Some(crate::buffer::offset_for_display_column_with(
+                    ctx.buf, a_line, c_col, ts,
                 ));
                 self.cursor.offset =
-                    crate::buffer::offset_for_display_column(ctx.buf, c_line, a_col);
+                    crate::buffer::offset_for_display_column_with(ctx.buf, c_line, a_col, ts);
                 // the moving edge's virtual column MUST follow the cursor to
                 // its new corner — the stale value re-widened/narrowed the
                 // rectangle on the next span read (audit E2)
