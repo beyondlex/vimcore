@@ -5541,14 +5541,8 @@ impl VimState {
                         .map(crate::buffer::char_display_width)
                         .sum();
                     let new_w = (line_w as i64 + delta).max(0) as usize;
-                    let mut indent = String::new();
-                    if self.options.expandtab {
-                        indent.push_str(&" ".repeat(new_w));
-                    } else {
-                        let tabs = new_w / ts;
-                        indent.push_str(&"\t".repeat(tabs));
-                        indent.push_str(&" ".repeat(new_w - tabs * ts));
-                    }
+                    let indent =
+                        crate::buffer::indent_whitespace(new_w, self.options.expandtab, ts);
                     let rest = line
                         .chars()
                         .skip_while(|c| *c == ' ' || *c == '\t')

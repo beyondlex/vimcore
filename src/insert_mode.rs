@@ -923,7 +923,11 @@ impl VimState {
                 q.saturating_sub(1) * sw
             }
         };
-        let new_indent = self.indent_string_for_width(ctx, new_width);
+        let new_indent = crate::buffer::indent_whitespace(
+            new_width,
+            self.options.expandtab,
+            self.options.tabstop,
+        );
         if new_indent == ctx.buf.slice(ls..ls + old_bytes) {
             return;
         }
@@ -966,25 +970,6 @@ impl VimState {
         } else {
             self.options.shiftwidth
         }
-    }
-
-    /// Whitespace whose display width is `width` cells, composed per
-    /// `'expandtab'`/`'tabstop'` (TABs to the next tabstop boundary, then
-    /// spaces) — the same shape `:le`/`:ce` padding uses.
-    fn indent_string_for_width(&self, ctx: &Ctx, width: usize) -> String {
-        if self.options.expandtab {
-            return " ".repeat(width);
-        }
-        let _ = ctx;
-        let ts = self.options.tabstop.max(1);
-        let mut out = String::new();
-        let mut col = 0usize;
-        while col + ts - col % ts <= width {
-            out.push('\t');
-            col += ts - col % ts;
-        }
-        out.push_str(&" ".repeat(width - col));
-        out
     }
 
     /// `<C-y>` / `<C-e>`: insert the character from the line above/below at

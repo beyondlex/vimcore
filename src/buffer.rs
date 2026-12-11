@@ -363,6 +363,21 @@ pub fn char_display_width_at(c: char, col: usize, ts: usize) -> usize {
     }
 }
 
+/// Leading whitespace spanning `width` display cells: all spaces under
+/// `'expandtab'`, otherwise whole TABs at `'tabstop'` boundaries plus a space
+/// remainder (vim's `set_indent`). The single spelling every indent synthesis
+/// (`>>`/`<<`, `<C-t>`/`<C-d>`, `:le`/`:ce`/`:ri` padding) goes through.
+pub fn indent_whitespace(width: usize, expandtab: bool, ts: usize) -> String {
+    if expandtab {
+        return " ".repeat(width);
+    }
+    let ts = ts.max(1);
+    let tabs = width / ts;
+    let mut out = "\t".repeat(tabs);
+    out.push_str(&" ".repeat(width - tabs * ts));
+    out
+}
+
 /// Is `c` a grapheme-cluster CONTINUATION (combining mark, variation
 /// selector, ZWJ, tag char)? Continuations are invisible: they ride on the
 /// starter before them, so a cursor must never land between a base and its

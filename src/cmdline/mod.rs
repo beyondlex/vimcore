@@ -3478,14 +3478,7 @@ impl VimState {
     /// boundaries plus a space remainder (vim's `set_indent`). Used by
     /// `:le {indent}` (audit E-A-15).
     fn indent_for_column(col: usize, vim: &VimState) -> String {
-        if vim.options.expandtab {
-            return " ".repeat(col);
-        }
-        let ts = vim.options.tabstop.max(1);
-        let tabs = col / ts;
-        let mut out = "\t".repeat(tabs);
-        out.push_str(&" ".repeat(col - tabs * ts));
-        out
+        crate::buffer::indent_whitespace(col, vim.options.expandtab, vim.options.tabstop)
     }
 
     /// Padding for `:ce`/`:ri` of the given DISPLAY width. Under
@@ -3493,18 +3486,7 @@ impl VimState {
     /// spaces for the remainder (9.1 od probe: 19 columns at ts=8 →
     /// `\t\t   ` — audit G3; all-space padding was the et-only shape).
     fn align_padding(pad: usize, vim: &VimState) -> String {
-        if vim.options.expandtab {
-            return " ".repeat(pad);
-        }
-        let ts = vim.options.tabstop.max(1);
-        let mut out = String::new();
-        let mut col = 0usize;
-        while col + ts - col % ts <= pad {
-            out.push('\t');
-            col = col + ts - col % ts;
-        }
-        out.push_str(&" ".repeat(pad - col));
-        out
+        crate::buffer::indent_whitespace(pad, vim.options.expandtab, vim.options.tabstop)
     }
 
     /// One whitespace run of `retab`: returns whether bytes changed. The

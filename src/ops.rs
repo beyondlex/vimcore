@@ -1304,14 +1304,7 @@ pub fn shift_line(vim: &mut VimState, ctx: &mut Ctx, line: usize, right: bool) {
     if target == col {
         return;
     }
-    let new_indent = if vim.options.expandtab {
-        " ".repeat(target)
-    } else {
-        let tabs = target / ts;
-        let mut s = "\t".repeat(tabs);
-        s.push_str(&" ".repeat(target - tabs * ts));
-        s
-    };
+    let new_indent = crate::buffer::indent_whitespace(target, vim.options.expandtab, ts);
     vim.edit_replace(ctx, start..start + indent_bytes, &new_indent);
 }
 
