@@ -5517,29 +5517,39 @@ impl VimState {
                 let repeated = crate::registers::clamped_repeat(&data.text, count.max(1));
                 let cur_line = ctx.buf.offset_to_line(self.cursor.offset);
                 let (cur_indent, _) = ctx.buf.line_indent(cur_line);
-                let target_width: usize = ctx
-                    .buf
-                    .slice(ctx.buf.line_start(cur_line)..ctx.buf.line_start(cur_line) + cur_indent)
-                    .chars()
-                    .map(crate::buffer::char_display_width)
-                    .sum();
+                let ts = self.options.tabstop.max(1);
+                // Indent widths are DISPLAY columns: a TAB covers up to the
+                // next 'tabstop' boundary, not one cell (vim's get_indent()).
+                // Counting it as 1 made `]p` under a tab-indented target line
+                // re-indent the pasted block one space short (9.1 probe:
+                // "\tcur" + "    reg" -> the copy lands with a TAB).
+                let target_width = crate::buffer::display_width_with(
+                    &ctx.buf.slice(
+                        ctx.buf.line_start(cur_line)..ctx.buf.line_start(cur_line) + cur_indent,
+                    ),
+                    ts,
+                );
                 // the FIRST pasted line's original indent defines the shift;
                 // every line keeps its relative offset
                 let first = repeated.lines().next().unwrap_or("");
-                let orig_width: usize = first
-                    .chars()
-                    .take_while(|c| *c == ' ' || *c == '\t')
-                    .map(crate::buffer::char_display_width)
-                    .sum();
-                let delta = target_width as i64 - orig_width as i64;
-                let ts = self.options.tabstop.max(1);
-                let mut adjusted: Vec<String> = Vec::new();
-                for line in repeated.lines() {
-                    let line_w: usize = line
+                let orig_width = crate::buffer::display_width_with(
+                    first
                         .chars()
                         .take_while(|c| *c == ' ' || *c == '\t')
-                        .map(crate::buffer::char_display_width)
-                        .sum();
+                        .collect::<String>()
+                        .as_str(),
+                    ts,
+                );
+                let delta = target_width as i64 - orig_width as i64;
+                let mut adjusted: Vec<String> = Vec::new();
+                for line in repeated.lines() {
+                    let line_w = crate::buffer::display_width_with(
+                        line.chars()
+                            .take_while(|c| *c == ' ' || *c == '\t')
+                            .collect::<String>()
+                            .as_str(),
+                        ts,
+                    );
                     let new_w = (line_w as i64 + delta).max(0) as usize;
                     let indent =
                         crate::buffer::indent_whitespace(new_w, self.options.expandtab, ts);

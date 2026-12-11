@@ -706,3 +706,16 @@ fn m1_paste_indent_adjust() {
     let f = edit("  ab\ncd\n", 0, 0, &["y", "y", "j", "]", "p"]);
     assert_eq!(f.text(), "  ab\ncd\nab\n", "actual {:?}", f.text());
 }
+
+/// M1 (tabstop): the indent widths `]p` shifts by are DISPLAY columns, so a
+/// TAB in the target line's indent counts up to the next 'tabstop' boundary,
+/// not one cell. vim 9.1 typeahead probe, noet ts=8: "\tcur" + "    reg" ->
+/// the pasted copy lands with a TAB indent ("\treg").
+#[test]
+fn m1_paste_indent_uses_display_columns() {
+    let mut f = Fixture::new("\tcur\n    reg\n");
+    f.vim.options.tabstop = 8;
+    f.vim.options.expandtab = false;
+    f.feed(["j", "y", "y", "k", "]", "p"]);
+    assert_eq!(f.text(), "\tcur\n\treg\n    reg\n", "actual {:?}", f.text());
+}

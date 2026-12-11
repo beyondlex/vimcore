@@ -363,6 +363,18 @@ pub fn char_display_width_at(c: char, col: usize, ts: usize) -> usize {
     }
 }
 
+/// Display width of `text` starting at column 0, expanding TABs per
+/// `'tabstop'`. The width-of-a-string companion to [`char_display_width_at`]:
+/// indent arithmetic (`]p`/`[p`, `gq` indents) must not count a TAB as one
+/// cell, or a tabbed indent is re-expressed at the wrong column.
+pub fn display_width_with(text: &str, ts: usize) -> usize {
+    let mut col = 0;
+    for c in text.chars() {
+        col += char_display_width_at(c, col, ts);
+    }
+    col
+}
+
 /// Leading whitespace spanning `width` display cells: all spaces under
 /// `'expandtab'`, otherwise whole TABs at `'tabstop'` boundaries plus a space
 /// remainder (vim's `set_indent`). The single spelling every indent synthesis

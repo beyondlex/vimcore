@@ -398,6 +398,31 @@ fn gq_wraps_by_display_width_for_cjk() {
     );
 }
 
+#[test]
+fn gq_indents_continuations_only_under_autoindent() {
+    // vim 9.1 probes (noet ts=8 tw=30): with 'noautoindent' the wrapped
+    // continuation starts at column 0; with 'autoindent' it repeats the
+    // paragraph indent. The TAB in the indent counts as a 'tabstop' width
+    // while choosing the break, so the first line stops after "four".
+    for (ai, expected) in [
+        (
+            false,
+            "\tone two three four\nfive six seven eight nine ten\n",
+        ),
+        (
+            true,
+            "\tone two three four\n\tfive six seven eight\n\tnine ten\n",
+        ),
+    ] {
+        let mut f = Fixture::at("\tone two three four five six seven eight nine ten\n", 0, 0);
+        f.vim.options_mut().tabstop = 8;
+        f.vim.options_mut().autoindent = ai;
+        f.vim.options_mut().textwidth = 30;
+        f.feed(["g", "q", "q"]);
+        assert_eq!(f.text(), expected, "autoindent={ai}");
+    }
+}
+
 // ---- :q / :q! forced flag --------------------------------------------------------------------
 
 #[test]

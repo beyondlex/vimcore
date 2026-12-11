@@ -1314,6 +1314,13 @@ pub fn shift_line(vim: &mut VimState, ctx: &mut Ctx, line: usize, right: bool) {
 /// span start); `last_line` is the last affected LINE index.
 pub fn format_lines(vim: &mut VimState, ctx: &mut Ctx, start: usize, last_line: usize) {
     let width = vim.options.textwidth.max(1);
+    let ts = vim.options.tabstop.max(1);
+    // vim only re-indents the WRAPPED lines when 'autoindent' is set
+    // (textformat.c's `!curbuf->b_p_ai` path keeps the break at column 0);
+    // 9.1 probe with noet+ts=8, tw=30: "\tone two …" stays one line without
+    // 'ai' and wraps WITH a TAB indent with it. Without the gate the engine
+    // indented every continuation even with 'noautoindent'.
+    let continuation_indent = vim.options.autoindent;
     let span_end = ctx.buf.line_end(last_line);
     // gq formats WHOLE lines (vim 9.1 probe: `gq}` with the cursor mid-line
     // reformats from column 0). The raw span start may sit mid-line (charwise
@@ -1344,7 +1351,14 @@ pub fn format_lines(vim: &mut VimState, ctx: &mut Ctx, start: usize, last_line: 
             // verbatim — vim preserves whitespace-only lines too (probe:
             // `gq` over ["para", "   ", "tail"] keeps the three spaces).
             if !paragraph.is_empty() {
-                flush_paragraph(&mut paragraph, &indent, width, &mut out);
+                flush_paragraph(
+                    &mut paragraph,
+                    &indent,
+                    width,
+                    ts,
+                    continuation_indent,
+                    &mut out,
+                );
             }
             out.push_str(&text);
             out.push('\n');
@@ -1361,7 +1375,14 @@ pub fn format_lines(vim: &mut VimState, ctx: &mut Ctx, start: usize, last_line: 
     // ENDED on a blank line already has it — either way exactly one trailing
     // '\n' belongs to the buffer structure and is dropped
     if !paragraph.is_empty() {
-        flush_paragraph(&mut paragraph, &indent, width, &mut out);
+        flush_paragraph(
+            &mut paragraph,
+            &indent,
+            width,
+            ts,
+            continuation_indent,
+            &mut out,
+        );
     }
     if out.ends_with('\n') {
         out.pop();
@@ -1385,18 +1406,28 @@ pub fn format_lines(vim: &mut VimState, ctx: &mut Ctx, start: usize, last_line: 
 ///
 /// Widths are DISPLAY columns (CJK chars cover two cells), matching how the
 /// terminal renders the reflowed paragraph.
-fn flush_paragraph(paragraph: &mut Vec<String>, indent: &str, width: usize, out: &mut String) {
-    let width_of = |s: &str| -> usize { s.chars().map(crate::buffer::char_display_width).sum() };
-    let indent_w = width_of(indent);
+fn flush_paragraph(
+    paragraph: &mut Vec<String>,
+    indent: &str,
+    width: usize,
+    ts: usize,
+    indent_continuations: bool,
+    out: &mut String,
+) {
+    // widths are DISPLAY columns: a TAB in the indent covers up to the next
+    // 'tabstop' boundary, not one cell (vim's get_indent())
+    let indent_w = crate::buffer::display_width_with(indent, ts);
+    let continuation = if indent_continuations { indent } else { "" };
+    let continuation_w = if indent_continuations { indent_w } else { 0 };
     let mut col = indent_w;
     let mut line = String::from(indent);
     for word in paragraph.drain(..) {
-        let w = width_of(&word);
-        if col > indent_w && col + w > width {
+        let w = crate::buffer::display_width_with(&word, ts);
+        if col > continuation_w && col + w > width {
             out.push_str(line.trim_end());
             out.push('\n');
-            line = String::from(indent);
-            col = indent_w;
+            line = String::from(continuation);
+            col = continuation_w;
         }
         line.push_str(&word);
         line.push(' ');
