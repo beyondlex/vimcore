@@ -149,6 +149,37 @@ fn probe_set_unknown_stops_before_later_items() {
     );
 }
 
+/// A failure LATER in the `:set` line must not undo the bookkeeping for the
+/// tokens that already applied (vim 9.1: `:set noic wrap` leaves
+/// 'noignorecase' in force and re-renders hlsearch before reporting E518).
+#[test]
+fn probe_set_failure_keeps_earlier_application() {
+    let mut f = Fixture::at("Foo foo\n", 0, 0);
+    f.feed(["/"]);
+    for c in "foo".chars() {
+        f.feed([c.to_string()]);
+    }
+    f.feed(["<CR>"]);
+    assert_eq!(f.host.highlights.len(), 2, "ignorecase is on by default");
+    f.feed([
+        ":", "s", "e", "t", " ", "n", "o", "i", "c", " ", "w", "r", "a", "p", "<CR>",
+    ]);
+    assert!(
+        f.host
+            .statuses
+            .iter()
+            .any(|s| s.contains("E518: Unknown option: wrap")),
+        "statuses = {:?}",
+        f.host.statuses
+    );
+    assert!(!f.vim.options.ignorecase, "noic applied before the failure");
+    assert_eq!(
+        f.host.highlights.len(),
+        1,
+        "the highlight set was re-rendered under the new case rule"
+    );
+}
+
 /// Probe V: `@:` replays the previous Ex command.
 #[test]
 fn probe_at_colon_replays_ex() {

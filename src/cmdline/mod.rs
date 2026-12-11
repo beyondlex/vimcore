@@ -4657,7 +4657,7 @@ impl VimState {
                 // previous 'hlsearch' preview for a pure listing)
                 self.report_set_query(ctx, stem, arg);
                 if self.ex_error {
-                    return;
+                    break;
                 }
                 continue;
             }
@@ -4667,7 +4667,13 @@ impl VimState {
                     applied = true;
                     search_rules_changed |= changed_search_rule;
                 }
-                Err(()) => return,
+                // An error stops the REST of the line but must not skip the
+                // bookkeeping for the tokens that DID apply: vim's
+                // `:set noic wrap` leaves 'ignorecase' off and re-renders
+                // hlsearch before reporting E518 for `wrap` (a `return`
+                // here skipped both — the ledger's "`:set` partly
+                // succeeding" open item).
+                Err(()) => break,
             }
         }
         // search options (ic/isd/…) change how the next scan must run: drop
