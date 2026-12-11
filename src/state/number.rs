@@ -176,7 +176,7 @@ fn find_number(bytes: &[u8], cur: usize, finish: usize, visual: bool) -> Option<
     // into `-98`; `ab-99` with the cursor before it increments to `-98`)
     let tok_start = if prefix_start > 0
         && bytes[prefix_start - 1] == b'-'
-        && (!visual || prefix_start - 1 >= cur)
+        && (!visual || prefix_start > cur)
     {
         prefix_start - 1
     } else {
