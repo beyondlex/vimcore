@@ -986,9 +986,10 @@ engine agrees with vim on all of them).
 - **B1** hex literal `a`-`f` digits enter the scan: `0x1f` with the cursor
   on `1` or `f` both increment to `0x20` (the old code only accepted `0-9`,
   so with the cursor on `f` the whole command was a no-op).
-- **B2** forward search from a non-digit position recognises float tokens:
-  `1.5` with the cursor on `.` + `C-a` → `2.5` (vim increments the float;
-  the old code grabbed `5` and produced `1.6`).
+- **B2** forward search from a non-digit position walks to the next digit run
+  and increments THAT. The original entry claimed vim parses a float
+  (`1.5` + `C-a` → `2.5`); the 9.1 oracle and `do_addsub()` (src/ops.c, which
+  reads integers only) both say `1.6`, so the float arm was removed.
 - **C1-C4** the `:s` replacement side replaced by a full vim expander
   (`expand_vim_replacement`): `\0`-`\9` backreferences, `&` whole match,
   `~` reuse of the previous replacement (added bookkeeping in

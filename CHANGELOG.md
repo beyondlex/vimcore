@@ -239,7 +239,8 @@ else is a semantic fix or a host convenience.
   (`p`/`P`/`gp`/`gP`) and the block `gv` math expand TABs by `'tabstop'` like the
   visual path; blockwise `gp`/`gP` park one past the LAST pasted row (PUT_CURSEND);
   `e` stops on a bare CR (audit B8's classification, honored in `next_non_blank`);
-  `<Del>` on an empty line beeps like `x`; float `C-a` records the changelist.
+  `<Del>` on an empty line beeps like `x`; `C-a` on a non-digit records the
+  changelist entry for the digit run it advances to.
 - `run_pipeline` reports `Unknown` when a declined key precedes a mapping Wait — the
   host-side IME interceptor no longer risks swallowing the declined text.
 
