@@ -246,8 +246,7 @@ impl VimState {
             Vec::new()
         };
         // the cursor only drives the search on the line it rests on; on the
-        // other covered lines vim searches from the line start (see
-        // `increment_visual_selection`)
+        // other covered lines vim searches from the line start
         self.cursor.offset = lo;
         let mut changed = false;
         for (i, line) in (first_line..=last_line).enumerate() {
