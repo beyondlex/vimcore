@@ -82,3 +82,30 @@ fn iabbrev_termination_matrix_matches_vim() {
         assert_eq!(f.text(), *want, "keys = {keys:?}");
     }
 }
+
+/// Every word a chunk closes runs the abbreviation lookup, exactly like the
+/// same keys typed one at a time.
+///
+/// Oracle: vim 9.1 `feedkeys("ifoo bar \x1b")` on `x` gives `BAR BAZ x`, and
+/// `ifoo<Esc>0ifoo,bar <Esc>` gives `BAR,BAZ BARx`.
+#[test]
+fn iabbrev_chunk_runs_each_closed_word() {
+    let mut f = Fixture::new("x\n");
+    ex(&mut f, "iabbrev foo BAR");
+    ex(&mut f, "iabbrev bar BAZ");
+    f.feed(["i"]);
+    f.type_text("foo,bar ");
+    f.feed(["<Esc>"]);
+    assert_eq!(f.text(), "BAR,BAZ x\n");
+
+    let mut f = Fixture::new("x\n");
+    ex(&mut f, "iabbrev foo BAR");
+    ex(&mut f, "iabbrev bar BAZ");
+    f.feed(["i"]);
+    f.type_text("foo");
+    f.feed(["<Esc>"]);
+    f.feed(["0", "i"]);
+    f.type_text("foo,bar ");
+    f.feed(["<Esc>"]);
+    assert_eq!(f.text(), "BAR,BAZ BARx\n");
+}

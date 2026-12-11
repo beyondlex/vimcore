@@ -17,8 +17,7 @@ and the version numbers match `Cargo.toml`.
   saturated) and the typed count is capped at vim's `999999999` instead of
   `1_000_000_000`. A host that prints `showcmd` sees the corrected cap.
 - **`:iabbrev` keyword boundary**: `_` is a word character, so `_foo` /
-  `a_foo` no longer trigger an `foo` abbreviation; an IME chunk expands at
-  most once and leaves its remainder literal.
+  `a_foo` no longer trigger an `foo` abbreviation.
 - **Runtime `:map`-family `!`**: only `:map`, `:noremap` and `:unmap`
   accept `!`; `:nmap!` and the abbreviation verbs report vim's `E477`
   (`:iunabbrev` on a missing LHS reports `E24`).

@@ -31,8 +31,12 @@ read back through `v:errmsg` where the `-es` channel swallows them).
    own arithmetically larger delta — only the typed count is capped.)
    Pin: `tests/audit15_number_radix.rs`.
 2. `:iabbrev` treats `_` as a word character (`vim_iswordc`), so `_foo`
-   and `a_foo` never expand `foo`; a chunk expands at most once and the
-   literal remainder is not rescanned. Pin: `tests/audit26_state_core.rs`.
+   and `a_foo` never expand `foo`. A whole IME chunk still runs the same
+   per-word lookup as typed keys: `foo,bar ` expands BOTH (`BAR,BAZ `),
+   exactly like vim's `feedkeys` on the equivalent keystrokes. (Probing a
+   single chunk with `feedkeys` cannot prove a one-shot rule — the key
+   channel always splits at the same word boundaries.) Pin:
+   `tests/audit26_state_core.rs`.
 3. `:map`-family `!` legality: only bare `:map`, `:noremap` and `:unmap`
    carry `EX_BANG` in `ex_cmds.h`; `:nmap!`, `:vunmap!` and the
    abbreviation verbs answer `E477`. `:iunabbrev` on a missing LHS is
