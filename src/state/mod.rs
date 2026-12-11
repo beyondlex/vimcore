@@ -1641,11 +1641,13 @@ impl VimState {
         at: usize,
         typed: &str,
     ) -> Option<(String, usize)> {
-        // walk back over the word characters before the insert point
+        // walk back over the keyword characters before the insert point
+        // (`_` is a keyword char in vim: `_foo` is one word and must not
+        // match an abbreviation `foo`)
         let mut start = at;
         while let Some(prev) = buf.prev_char_offset(start) {
             match buf.char_at(prev) {
-                Some(c) if c.is_alphanumeric() => start = prev,
+                Some(c) if crate::word::is_word_char(c) => start = prev,
                 _ => break,
             }
         }
@@ -1661,7 +1663,7 @@ impl VimState {
             let boundary_ok = lead
                 .chars()
                 .next_back()
-                .is_none_or(|c| !c.is_alphanumeric());
+                .is_none_or(|c| !crate::word::is_word_char(c));
             if boundary_ok {
                 return Some((lhs.clone(), typed_start - lhs.len()));
             }
@@ -1678,7 +1680,7 @@ impl VimState {
         text: &str,
     ) -> Option<(String, String)> {
         for (i, c) in text.char_indices() {
-            if c.is_alphanumeric() {
+            if crate::word::is_word_char(c) {
                 continue;
             }
             let at = self.cursor.offset;
