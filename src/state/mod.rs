@@ -5223,12 +5223,13 @@ impl VimState {
         )
     }
 
-    /// Prefix count × operator count, defaulting each to 1. Capped at a
-    /// billion: counts arrive unvalidated from the keyboard, and `3p` scales
-    /// the register text by the count — an absurd count must not multiply
-    /// into an unbounded allocation downstream.
+    /// Prefix count × operator count, defaulting each to 1. Capped at vim's
+    /// 999999999 (`normal.c` clamps a typed count there): counts arrive
+    /// unvalidated from the keyboard, and `3p` scales the register text by
+    /// the count — an absurd count must not multiply into an unbounded
+    /// allocation downstream.
     pub(crate) fn take_total_count(&mut self) -> usize {
-        const COUNT_CAP: usize = 1_000_000_000;
+        const COUNT_CAP: usize = 999_999_999;
         let pre = self.count.take().unwrap_or(1);
         let post = self.op_count.take().unwrap_or(1);
         pre.saturating_mul(post).min(COUNT_CAP)
@@ -6045,10 +6046,11 @@ impl VimState {
             // <C-a> / <C-x>: increment/decrement the number at or after the
             // cursor (a count adds that many)
             NormalCmd::IncrementNumber | NormalCmd::DecrementNumber => {
-                let delta: i64 = if cmd == NormalCmd::IncrementNumber {
-                    self.take_total_count().max(1) as i64
+                let count = self.take_total_count().max(1) as i64;
+                let delta = if cmd == NormalCmd::IncrementNumber {
+                    count
                 } else {
-                    -(self.take_total_count().max(1) as i64)
+                    -count
                 };
                 if !self.increment_number_at_cursor(ctx, delta) {
                     ctx.host.status_message("E18: Unexpected end of file");
@@ -6707,14 +6709,10 @@ impl VimState {
                 // `{Visual}C-a`/`C-x` are NON-sequential: every covered line
                 // gets the same `count * delta` (`:h v_CTRL-A`; 9.1 oracle
                 // `VjC-a` on three `1`s → `2/2/2`).
-                let delta = if cmd == VisualCmd::DecrementNumber {
-                    -1
-                } else {
-                    1
-                };
+                let positive = cmd == VisualCmd::IncrementNumber;
                 let gen = self.edit_generation;
                 self.begin_edit();
-                self.visual_increment(ctx, delta);
+                self.visual_increment(ctx, positive);
                 self.end_edit(ctx);
                 self.bump_if_edited(ctx, gen);
             }
@@ -6754,14 +6752,18 @@ impl VimState {
                         ops::last_line_of_span(ctx.buf, &span),
                     )
                 };
-                let base = self.take_total_count().max(1) as i64;
+                let base = self.take_total_count().max(1);
                 let gen = self.edit_generation;
                 self.begin_edit();
                 for (i, line) in (first..=last).enumerate() {
                     // audit C3: row i gets +count*(i+1) — the count
                     // MULTIPLIES per row (the old `base + i` ignored the
                     // count for i > 0)
-                    let delta = base * (i as i64 + 1);
+                    let delta = crate::state::number::NumberDelta::new(
+                        true,
+                        base.saturating_mul(i + 1) as u64,
+                    )
+                    .signed(false);
                     if let Some((first_line, row_count, col_lo, col_hi)) = block_window {
                         // block g C-a: only the rows the block covers, and
                         // only numbers whose digits lie inside the column

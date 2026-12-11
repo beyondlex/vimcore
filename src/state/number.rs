@@ -19,6 +19,53 @@ pub(super) struct NumberToken {
     pub radix: u32,
 }
 
+/// A `C-a`/`C-x` amount and direction.
+///
+/// vim's count is a `linenr_T` capped at 999999999 (`normal.c`), and
+/// `do_addsub` adds it as an unsigned value. The count is therefore kept
+/// unsigned here: a huge count cannot reach the arithmetic as a signed
+/// overflow first. `sign` is the key direction (`C-a` positive, `C-x`
+/// negative), not the sign of the number being edited.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct NumberDelta {
+    magnitude: u64,
+    sign: i8,
+}
+
+impl NumberDelta {
+    pub(super) fn new(positive: bool, count: u64) -> Self {
+        NumberDelta {
+            // vim caps the typed count at 999999999 (`normal.c`).
+            magnitude: count.min(999_999_999),
+            sign: if positive { 1 } else { -1 },
+        }
+    }
+
+    /// Build the signed `i64` delta the state layer passes for one increment
+    /// step. The sequential `g C-a` multiplies the (already capped) count per
+    /// row, so `magnitude` may legitimately exceed 999999999 there; only the
+    /// count cap inside the decimal arithmetic uses `cap`.
+    pub(super) fn signed(self, negative: bool) -> i64 {
+        let magnitude = self.magnitude.min(i64::MAX as u64) as i64;
+        if negative {
+            -magnitude
+        } else {
+            magnitude
+        }
+    }
+
+    /// Unsigned add/subtract for the radix-prefixed literals, where the sign
+    /// is already carried in the replacement text (vim's `do_unsigned`-free
+    /// prefixed path keeps `-` as ordinary text and wraps the magnitude).
+    fn apply(self, magnitude: u64) -> u64 {
+        if self.sign < 0 {
+            magnitude.wrapping_sub(self.magnitude)
+        } else {
+            magnitude.wrapping_add(self.magnitude)
+        }
+    }
+}
+
 fn is_hex(b: u8) -> bool {
     b.is_ascii_hexdigit()
 }
@@ -141,28 +188,13 @@ fn find_number(bytes: &[u8], cur: usize, finish: usize, visual: bool) -> Option<
             (10, run_start, run_start, run_end)
         };
     // A lone `0` followed by a radix marker was found before the digits (the
-    // cursor sat on the marker's `0`): re-scan past it.
+    // cursor sat on the marker's `0`): re-scan past it. The marker only
+    // counts when a valid digit follows, so a malformed `0x` / `0b` is the
+    // plain decimal `0` (vim's do_addsub: `0b2` + C-a → `1b2`, not `0b3`;
+    // `0x` + C-a → `1x`).
     if radix == 10 && run == b"0" {
-        if let Some(&p) = bytes.get(run_start + 1) {
-            let (r, valid): (u32, fn(u8) -> bool) = match p {
-                b'x' | b'X' => (16, is_hex),
-                b'b' | b'B' => (2, is_bin),
-                _ => (10, is_oct),
-            };
-            let mut e = run_start + 2;
-            while e < bytes.len() && valid(bytes[e]) {
-                e += 1;
-            }
-            let e = e.min(finish);
-            if r != 10 && e > run_start + 2 {
-                return Some(NumberToken {
-                    tok_start: run_start,
-                    prefix_start: run_start,
-                    digits_start: run_start + 2,
-                    num_end: e,
-                    radix: r,
-                });
-            }
+        if let Some(token) = radix_marker_token(bytes, run_start, finish) {
+            return Some(token);
         }
     }
     // decimal (possibly octal): a leading 0 with only 0-7 digits is octal
@@ -189,6 +221,30 @@ fn find_number(bytes: &[u8], cur: usize, finish: usize, visual: bool) -> Option<
     })
 }
 
+/// The `0x`/`0b` literal starting at `start`, if the marker is followed by at
+/// least one valid digit. A bare marker is not a literal: `vim_str2nr` only
+/// commits to a radix when `ptr[2]` is a valid digit (`charset.c`).
+fn radix_marker_token(bytes: &[u8], start: usize, finish: usize) -> Option<NumberToken> {
+    let &marker = bytes.get(start + 1)?;
+    let (radix, valid): (u32, fn(u8) -> bool) = match marker {
+        b'x' | b'X' => (16, is_hex),
+        b'b' | b'B' => (2, is_bin),
+        _ => return None,
+    };
+    let digits_start = start + 2;
+    let mut end = digits_start;
+    while end < bytes.len().min(finish) && valid(bytes[end]) {
+        end += 1;
+    }
+    (end > digits_start).then_some(NumberToken {
+        tok_start: start,
+        prefix_start: start,
+        digits_start,
+        num_end: end,
+        radix,
+    })
+}
+
 impl VimState {
     /// `C-a`/`C-x`: find the number at or after the cursor on this line and
     /// add `delta` to it, cursor on the last digit of the result. Returns
@@ -208,6 +264,10 @@ impl VimState {
         let Some(token) = find_number(text.as_bytes(), cur, text.len(), false) else {
             return false;
         };
+        let delta = NumberDelta {
+            magnitude: delta.unsigned_abs(),
+            sign: if delta < 0 { -1 } else { 1 },
+        };
         self.replace_number(ctx, start, text, token, delta)
     }
 
@@ -216,7 +276,11 @@ impl VimState {
     /// restrict the FIRST and LAST line to the selection's own byte window),
     /// run the increment without touching `.`'s record, then leave visual
     /// mode. The callers fold this into one undo group.
-    pub(super) fn visual_increment(&mut self, ctx: &mut Ctx, delta: i64) {
+    pub(super) fn visual_increment(&mut self, ctx: &mut Ctx, positive: bool) {
+        // Consume the count FIRST: the per-row span below is derived from the
+        // live selection, and a count still armed would be folded into the
+        // digits typed after the `g` prefix.
+        let delta = NumberDelta::new(positive, self.take_total_count().max(1) as u64);
         let Some((anchor, cursor, kind)) = self.visual_selection() else {
             return;
         };
@@ -225,7 +289,6 @@ impl VimState {
         let (lo, hi) = (anchor.min(cursor), anchor.max(cursor));
         let first_line = ctx.buf.offset_to_line(lo);
         let last_line = ctx.buf.offset_to_line(hi);
-        let count = self.take_total_count().max(1) as i64;
         // Snapshot every row's window BEFORE the first edit: each rewrite can
         // shift the later lines, and re-deriving a block row from the (now
         // adjusted) anchor/cursor offsets misses the digit (ts=4 probe: the
@@ -294,7 +357,7 @@ impl VimState {
                     num_end,
                     ..token
                 },
-                count * delta,
+                delta,
             ) {
                 changed = true;
             }
@@ -312,15 +375,18 @@ impl VimState {
 
     /// Rewrite the number token (line-relative offsets) parsed in its radix,
     /// plus `delta`. Formats bin/octal/hex with the original prefix and digit
-    /// case. `prefix_end` is where the token's original digits ended, used to
-    /// keep the written width.
+    /// case; `width` is the original digit count, used to keep zero-padding.
+    ///
+    /// Returns false when a decimal literal does not fit vim's unsigned
+    /// 64-bit parse: `do_addsub` reports overflow and leaves the line alone
+    /// (it does not saturate).
     fn replace_number(
         &mut self,
         ctx: &mut Ctx,
         line_start: usize,
         text: String,
         token: NumberToken,
-        delta: i64,
+        delta: NumberDelta,
     ) -> bool {
         let NumberToken {
             tok_start,
@@ -338,30 +404,52 @@ impl VimState {
         // `-0x0` + C-x wraps to `-0xffffffffffffffff`, not a second minus.
         // Decimal stays signed (`-99` + C-a → `-98`).
         let (sign, magnitude) = if radix == 10 {
-            // unrepresentable literals saturate (vim errors instead;
-            // saturation at least keeps the sign from flipping through wrap)
-            let magnitude = i128::from_str_radix(digits, radix)
-                .ok()
-                .and_then(|v| i64::try_from(v).ok())
-                .unwrap_or(i64::MAX);
-            let new_value = if negative {
-                (-magnitude).saturating_add(delta)
-            } else {
-                magnitude.saturating_add(delta)
+            // vim parses the magnitude with vim_str2nr as an UNSIGNED 64-bit
+            // value and sets `overflow` when it does not fit; an overflowed
+            // literal is left untouched (`18446744073709551616` + C-a).
+            let Ok(magnitude) = u64::from_str_radix(digits, radix) else {
+                return false;
             };
-            if new_value < 0 {
-                ("-", new_value.unsigned_abs())
+            // The '-' is folded into the direction, not into the magnitude:
+            // vim subtracts unsigned and, when the result wraps past zero,
+            // flips the sign and re-reads the distance from zero (`1 + !n`).
+            // This reproduces the whole u64 range: `0`+C-x → `-1`,
+            // `9223372036854775807`+C-a → `-9223372036854775808`.
+            let subtract = (delta.sign < 0) != negative;
+            // The amount is whatever the caller chose (count, visual count,
+            // or the sequential per-row multiplier); the caller already
+            // applied vim's 999999999 typed-count cap.
+            let amount = delta.magnitude;
+            let (was_negative, result) = if subtract {
+                let wrapped = magnitude.wrapping_sub(amount);
+                if wrapped > magnitude {
+                    (!negative, 1 + !wrapped)
+                } else {
+                    (negative, wrapped)
+                }
             } else {
-                ("", new_value.unsigned_abs())
+                let wrapped = magnitude.wrapping_add(amount);
+                if wrapped < magnitude {
+                    (!negative, !wrapped)
+                } else {
+                    (negative, wrapped)
+                }
+            };
+            if result == 0 {
+                ("", 0)
+            } else if was_negative {
+                ("-", result)
+            } else {
+                ("", result)
             }
         } else {
-            // overflow: vim leaves the literal alone
+            // prefixed literals wrap unsigned; overflow also leaves it alone
             let Ok(magnitude) = u64::from_str_radix(digits, radix) else {
                 return false;
             };
             (
                 if negative { "-" } else { "" },
-                magnitude.wrapping_add_signed(delta),
+                delta.apply(magnitude),
             )
         };
         // bin/octal/hex results keep the ORIGINAL digit width by zero-padding

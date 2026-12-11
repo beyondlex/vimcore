@@ -68,3 +68,39 @@ fn a_dot_ahead_is_not_a_float_token() {
     assert_eq!(run("12.5\n", &["2", "l", "<C-a>"]), "12.6\n");
     assert_eq!(run("-1.5\n", &["2", "l", "<C-a>"]), "-1.6\n");
 }
+
+/// Decimal arithmetic is UNSIGNED 64-bit, exactly like `do_addsub`: the u64
+/// range is fully reachable and crossing zero re-reads the result as
+/// negative. A literal that does not fit u64 sets vim's `overflow` flag and
+/// is left untouched (it is not saturated).
+///
+/// Source: vim 9.1 `src/charset.c` `vim_str2nr()` (unsigned parse +
+/// `overflow`) and `src/ops.c` `do_addsub()` (the wrap/sign-flip block).
+/// Every expected string below is a `vim -Nu NONE -N -es` + `feedkeys(…,
+/// 'x')` probe.
+#[test]
+fn decimal_arithmetic_is_unsigned_64_bit() {
+    assert_eq!(run("9223372036854775807\n", &["<C-a>"]), "9223372036854775808\n");
+    assert_eq!(run("9223372036854775807\n", &["<C-x>"]), "9223372036854775806\n");
+    assert_eq!(run("-9223372036854775808\n", &["<C-x>"]), "-9223372036854775809\n");
+    assert_eq!(run("-9223372036854775808\n", &["<C-a>"]), "-9223372036854775807\n");
+
+    // 2^64 does not fit: `overflow` leaves the literal alone in BOTH
+    // directions (the old clamp answered 9223372036854775807).
+    assert_eq!(run("18446744073709551616\n", &["<C-a>"]), "18446744073709551616\n");
+    assert_eq!(run("18446744073709551616\n", &["<C-x>"]), "18446744073709551616\n");
+}
+
+/// vim caps a typed count at 999999999 (`normal.c`), so the `C-a` amount can
+/// never overflow the arithmetic: `99999999999999999999<C-a>` adds the cap
+/// instead of failing or wrapping.
+///
+/// Source: vim 9.1 `src/normal.c` (`cap->count0 = 999999999L`).
+#[test]
+fn an_absurd_count_uses_the_billion_cap() {
+    // the harness parses "999…" in one string as a single Key: feed digits
+    // individually like a real key stream
+    let mut keys: Vec<&str> = vec!["9"; 20];
+    keys.push("<C-a>");
+    assert_eq!(run("5\n", &keys), "1000000004\n");
+}
