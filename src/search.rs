@@ -628,7 +628,7 @@ pub fn jump_to_match(
     // it tests, so the buffer's last line — fixed for the whole jump — is read
     // once here rather than once per candidate.
     let last_line = if offset.is_some_and(|o| o.line_shift != 0) {
-        buf.line_count() as i64 - 1
+        buf.last_line() as i64
     } else {
         0
     };
@@ -726,7 +726,7 @@ pub fn offset_target(vim: &VimState, buf: &dyn VimBuffer, offset: &SearchOffset)
     // only the LINE form needs the buffer's line count; the character form
     // never consults it, so it is not read for one
     let last_line = if offset.line_shift != 0 {
-        buf.line_count() as i64 - 1
+        buf.last_line() as i64
     } else {
         0
     };

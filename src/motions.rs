@@ -339,9 +339,8 @@ impl Motion {
             Motion::Up | Motion::Down => {
                 let dir = if matches!(self, Motion::Up) { -1i64 } else { 1 };
                 let start_line = buf.offset_to_line(vim.cursor.offset) as i64;
-                let target_line = (start_line + dir * count as i64)
-                    .clamp(0, buf.line_count() as i64 - 1)
-                    as usize;
+                let target_line =
+                    (start_line + dir * count as i64).clamp(0, buf.last_line() as i64) as usize;
                 let desired = vim.desired_column(buf);
                 let o = crate::buffer::offset_for_display_column_with(
                     buf,
@@ -1002,7 +1001,9 @@ impl Motion {
                     -1
                 };
                 let line = buf.offset_to_line(vim.cursor.offset) as i64 + dir * step as i64;
-                let line = line.clamp(0, buf.line_count() as i64 - 1) as usize;
+                // last_line() saturates: a host that reports 0 lines must not
+                // panic the clamp (min > max) here
+                let line = line.clamp(0, buf.last_line() as i64) as usize;
                 // keep the DISPLAY column, exactly like j/k: `desired` counts
                 // cells, so on CJK/Tab rows it must be mapped back to a byte
                 // offset (a plain `line_start + desired` would land mid-char)
