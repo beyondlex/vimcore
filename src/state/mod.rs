@@ -387,7 +387,9 @@ pub struct VimState {
     pub(crate) expansion_keys_left: usize,
     /// Changelist (`g;`/`g,`): positions of recent changes, newest last;
     /// `change_pos` indexes the current entry.
-    changes: Vec<usize>,
+    /// A deque, not a `Vec`: the cap drops the oldest entry from the front on
+    /// the edit hot path (`Vec::remove(0)` shifts the whole backlog).
+    changes: VecDeque<usize>,
     change_pos: usize,
     /// A fresh edit parks the changelist cursor one slot PAST the newest
     /// entry (vim's model): the first `g;` lands ON the newest change, and
@@ -422,7 +424,8 @@ pub struct VimState {
     /// Jumplist (`C-o`/`C-i`): visited positions, `jump_pos` = index of the
     /// current entry. Jump motions and search execution append the origin
     /// and destination; forward entries are truncated on a new jump.
-    jumps: Vec<usize>,
+    /// A deque for the same reason as `changes`.
+    jumps: VecDeque<usize>,
     jump_pos: usize,
 
     pub(crate) insert_session: Option<InsertSession>,
@@ -684,7 +687,7 @@ impl VimState {
             expansion_keys_left: 0,
             lenient_actions: false,
             hlsearch_live_update: true,
-            changes: Vec::new(),
+            changes: VecDeque::new(),
             change_pos: 0,
             changelist_fresh: false,
             format_trigger: None,
@@ -692,7 +695,7 @@ impl VimState {
             search_motion: None,
             block_insert: None,
             insert_repeat: None,
-            jumps: Vec::new(),
+            jumps: VecDeque::new(),
             jump_pos: 0,
             insert_session: None,
             insert_register_pending: false,
@@ -1949,11 +1952,11 @@ impl VimState {
     fn record_change_position(&mut self, offset: usize) {
         self.marks.last_change = Some(offset);
         self.changelist_fresh = true;
-        if self.changes.last() != Some(&offset) {
+        if self.changes.back() != Some(&offset) {
             self.changes.truncate(self.change_pos + 1);
-            self.changes.push(offset);
+            self.changes.push_back(offset);
             if self.changes.len() > LIST_LIMIT {
-                self.changes.remove(0);
+                self.changes.pop_front();
             }
             self.change_pos = self.changes.len() - 1;
         } else if self.change_pos != self.changes.len() - 1 {
@@ -2448,14 +2451,14 @@ impl VimState {
         if self.jump_pos + 1 < self.jumps.len() {
             self.jumps.truncate(self.jump_pos + 1);
         }
-        if self.jumps.last() != Some(&origin) {
-            self.jumps.push(origin);
+        if self.jumps.back() != Some(&origin) {
+            self.jumps.push_back(origin);
         }
-        if self.jumps.last() != Some(&dest) {
-            self.jumps.push(dest);
+        if self.jumps.back() != Some(&dest) {
+            self.jumps.push_back(dest);
         }
         while self.jumps.len() > LIST_LIMIT {
-            self.jumps.remove(0);
+            self.jumps.pop_front();
         }
         self.jump_pos = self.jumps.len() - 1;
     }

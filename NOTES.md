@@ -45,7 +45,8 @@ read back through `v:errmsg` where the `-es` channel swallows them).
 Refactors: one `buffer::clamped_pair` floors and normalizes every
 pre-edit byte pair (the visual bounds repeated the floor-then-min/max
 inline); `pending_unknown_chars` is a `VecDeque`, so the per-event
-`pop_front` no longer shifts the queue.
+`pop_front` no longer shifts the queue, and so are the changelist and
+jumplist (their 100-entry cap trimmed the front on every edit/jump).
 
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #7 (2026-12-10, solo audit + refactor pass)
 
