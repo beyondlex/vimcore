@@ -376,7 +376,7 @@ pub struct VimState {
     no_remap_left: usize,
     /// A user mapping just expanded: the queued expansion belongs to the
     /// mapping, so a cmdline entry inside it must not break the queue early.
-    expanding_mapping: bool,
+    pub(crate) expanding_mapping: bool,
     /// Keys still queued from a mapping expansion: the pipeline must not
     /// RECORD them. Vim's macros and redo buffer store keys AS TYPED
     /// (`qaxq` with `:nmap x dd` stores "x" — 9.1 probe: `@a` runs one dd,
@@ -384,7 +384,7 @@ pub struct VimState {
     /// expansion replays from that match instead of living in the macro.
     /// Decrementing here keeps the skip exactly in step with the queued
     /// expansion keys, including nested expansions.
-    expansion_keys_left: usize,
+    pub(crate) expansion_keys_left: usize,
     /// Changelist (`g;`/`g,`): positions of recent changes, newest last;
     /// `change_pos` indexes the current entry.
     changes: Vec<usize>,
@@ -523,6 +523,9 @@ pub struct VimState {
     pub search: SearchState,
     pub cmdline: Cmdline,
     pub keymaps: Keymaps,
+    /// `:iabbrev` insert-mode abbreviations, largest LHS first (the longest
+    /// spelling wins, like vim's abbreviation lookup).
+    pub(crate) insert_abbrevs: Vec<(String, String)>,
     tables: CommandTables,
 
     /// Replace-mode undo stack: `(buffer offset, original char)` per typed
@@ -714,6 +717,7 @@ impl VimState {
             search: SearchState::default(),
             cmdline: Cmdline::default(),
             keymaps: Keymaps::default(),
+            insert_abbrevs: Vec::new(),
             tables: CommandTables::build(),
             replace_overwritten: Vec::new(), // (offset, original) pairs — see field doc
             insert_typed_start: None,
@@ -1609,6 +1613,103 @@ impl VimState {
         ctx.host.status_message(message);
         self.ex_error = true;
         self.fail_replay(ctx);
+    }
+
+    /// `:iabbrev` storage: `(lhs, rhs)`, longest LHS first so the lookup
+    /// takes the longest spelling. Re-defining an LHS replaces it.
+    pub(crate) fn define_abbrev(&mut self, lhs: String, rhs: String) {
+        self.insert_abbrevs.retain(|(l, _)| *l != lhs);
+        self.insert_abbrevs.push((lhs, rhs));
+        self.insert_abbrevs
+            .sort_by_key(|b| std::cmp::Reverse(b.0.chars().count()));
+    }
+
+    /// Remove an `:iunabbrev`; returns whether it existed (vim E119 when not).
+    pub(crate) fn remove_abbrev(&mut self, lhs: &str) -> bool {
+        let before = self.insert_abbrevs.len();
+        self.insert_abbrevs.retain(|(l, _)| l != lhs);
+        self.insert_abbrevs.len() != before
+    }
+
+    /// The abbreviation the word ending at the insert point answers, plus
+    /// the BYTE OFFSET where the LHS starts. `typed` is the not-yet-inserted
+    /// prefix of the same chunk (hosts may deliver a whole sentence at
+    /// once, so the word can span buffer text and pending text).
+    fn abbrev_before(
+        &self,
+        buf: &dyn crate::buffer::VimBuffer,
+        at: usize,
+        typed: &str,
+    ) -> Option<(String, usize)> {
+        // walk back over the word characters before the insert point
+        let mut start = at;
+        while let Some(prev) = buf.prev_char_offset(start) {
+            match buf.char_at(prev) {
+                Some(c) if c.is_alphanumeric() => start = prev,
+                _ => break,
+            }
+        }
+        let word = format!("{}{}", buf.slice(start..at), typed);
+        let typed_start = at + typed.len();
+        // the LHS must start on a WORD BOUNDARY: `xfoo` is the word xfoo, so
+        // its `foo` suffix is not an abbreviation occurrence (vim's
+        // `vim_iswordc` boundary test)
+        for (lhs, _) in &self.insert_abbrevs {
+            let Some(lead) = word.strip_suffix(lhs.as_str()) else {
+                continue;
+            };
+            let boundary_ok = lead
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric());
+            if boundary_ok {
+                return Some((lhs.clone(), typed_start - lhs.len()));
+            }
+        }
+        None
+    }
+
+    /// Split `text` at the first abbreviation trigger: the part before the
+    /// trigger is typed normally, the trigger itself (and anything after)
+    /// comes back as `rest`. `None` when the abbreviation does not apply.
+    fn split_abbrev_trigger(
+        &self,
+        buf: &dyn crate::buffer::VimBuffer,
+        text: &str,
+    ) -> Option<(String, String)> {
+        for (i, c) in text.char_indices() {
+            if c.is_alphanumeric() {
+                continue;
+            }
+            let at = self.cursor.offset;
+            // an early non-keyword char with no abbreviation behind it is
+            // just text: keep scanning for a later trigger
+            if self.abbrev_before(buf, at, &text[..i]).is_some() {
+                return Some((text[..i].to_owned(), text[i..].to_owned()));
+            }
+        }
+        // the text ends on a word char: nothing to trigger yet
+        None
+    }
+
+    /// Replace the pending LHS before the cursor with its RHS.
+    fn expand_insert_abbrev(&mut self, ctx: &mut Ctx, typed: &str) {
+        if !typed.is_empty() {
+            self.insert_text_at_cursor(ctx, typed);
+        }
+        let at = self.cursor.offset;
+        let Some((lhs, start)) = self.abbrev_before(ctx.buf, at, "") else {
+            return;
+        };
+        let rhs = self
+            .insert_abbrevs
+            .iter()
+            .find(|(l, _)| *l == lhs)
+            .map(|(_, r)| r.clone())
+            .unwrap_or_default();
+        self.edit_replace(ctx, start..at, &rhs);
+        self.cursor.offset = start + rhs.len();
+        self.cursor.desired_col = None;
     }
 
     /// vim's `E21` — an edit was attempted with `'modifiable'` off (or the
@@ -2608,6 +2709,14 @@ impl VimState {
     }
 
     pub(crate) fn exit_insert(&mut self, ctx: &mut Ctx) {
+        // Esc is an abbreviation terminator: `i foo<Esc>` expands just like
+        // `i foo <Esc>` (vim's `i_abbrev` treats it as a non-keyword end).
+        if !self.insert_abbrevs.is_empty() {
+            let at = self.cursor.offset;
+            if self.abbrev_before(ctx.buf, at, "").is_some() {
+                self.expand_insert_abbrev(ctx, "");
+            }
+        }
         // `".` = the text of the most recent insert (audit D1). Empty sessions
         // (`i<Esc>`) are accounted for too: vim 9.1 clears `".` after an empty
         // session, so `<C-a>`/`<C-r>.` no longer paste stale text from earlier
@@ -2826,6 +2935,18 @@ impl VimState {
     pub fn insert_text_at_cursor(&mut self, ctx: &mut Ctx, text: &str) {
         if !matches!(self.mode, Mode::Insert | Mode::Replace) || text.is_empty() {
             return;
+        }
+        // `:iabbrev`: a typed non-keyword char closes the word before it, so
+        // the abbreviation (if any) expands first and the rest of `text`
+        // continues normally.
+        if !self.insert_abbrevs.is_empty() {
+            if let Some((lead, rest)) = self.split_abbrev_trigger(ctx.buf, text) {
+                self.expand_insert_abbrev(ctx, &lead);
+                if !rest.is_empty() {
+                    self.insert_text_at_cursor(ctx, &rest);
+                }
+                return;
+            }
         }
         // `".` accumulation: the text actually inserted in the session, settled by exit_insert (audit D1)
         self.insert_session_text.push_str(text);

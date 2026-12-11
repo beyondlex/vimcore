@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::key::{Key, KeyKind};
+use crate::keymap::ModeClass;
 use crate::mode::Mode;
 use crate::search;
 use crate::state::{Ctx, KeyResult, VimState};
@@ -1693,6 +1694,70 @@ impl VimState {
                 .filter(|rest| rest.is_empty() || rest.starts_with(' '))
         }) {
             self.ex_set(ctx, rest.trim_start());
+            return;
+        }
+        // `:map`-family verbs install runtime mappings (the same store the
+        // rc file fills). The SPECS table pairs each spelling with the mode
+        // classes it covers and whether it is the `noremap` half; `!` (which
+        // vim accepts on any spelling) adds Insert to the class set.
+        const MAP_SPECS: &[(&str, &[crate::keymap::ModeClass], bool)] = &[
+            (
+                "noremap",
+                &[ModeClass::Normal, ModeClass::Visual, ModeClass::Insert],
+                true,
+            ),
+            ("nnoremap", &[ModeClass::Normal], true),
+            ("vnoremap", &[ModeClass::Visual], true),
+            ("inoremap", &[ModeClass::Insert], true),
+            ("nmap", &[ModeClass::Normal], false),
+            ("vmap", &[ModeClass::Visual], false),
+            ("imap", &[ModeClass::Insert], false),
+            ("map", &[ModeClass::Normal, ModeClass::Visual], false),
+            ("nunmap", &[ModeClass::Normal], false),
+            ("vunmap", &[ModeClass::Visual], false),
+            ("iunmap", &[ModeClass::Insert], false),
+            ("unmap", &[ModeClass::Normal, ModeClass::Visual], false),
+        ];
+        // longest spelling wins so `noremap` is not read as `map` + `oremap`
+        if let Some((spec, rest)) = MAP_SPECS
+            .iter()
+            .find(|(cmd, _, _)| {
+                line.strip_prefix(cmd)
+                    .is_some_and(|r| r.is_empty() || r.starts_with(' ') || r.starts_with('!'))
+            })
+            .map(|spec| (*spec, &line[spec.0.len()..]))
+        {
+            // `!` folds Insert into the class set on EVERY spelling (`:map!`,
+            // `:nmap!` — vim's ex_map `!`)
+            let mut classes: Vec<ModeClass> = spec.1.to_vec();
+            if rest.starts_with('!') && !classes.contains(&ModeClass::Insert) {
+                classes.push(ModeClass::Insert);
+            }
+            self.ex_map(ctx, spec.0, &classes, spec.2, rest.trim_start());
+            return;
+        }
+        // `:iabbrev` (+ prefixes) / `:iunabbrev`
+        const ABBREV_SPECS: &[(&str, bool)] = &[
+            ("iabbrev", false),
+            ("iabbre", false),
+            ("iabbr", false),
+            ("iab", false),
+            ("ia", false),
+            ("iunabbrev", true),
+            ("iunabbre", true),
+            ("iunabbr", true),
+            ("iunab", true),
+            ("iuna", true),
+        ];
+        if let Some((spelling, rest)) = ABBREV_SPECS
+            .iter()
+            .find(|(cmd, _)| {
+                line.strip_prefix(cmd)
+                    .is_some_and(|r| r.is_empty() || r.starts_with(' ') || r.starts_with('!'))
+            })
+            .map(|spec| (*spec, &line[spec.0.len()..]))
+        {
+            self.ex_abbrev(ctx, spelling.1, rest.trim_start());
             return;
         }
         // vim's abbreviation rule applies to the whole buffer family:
@@ -4700,6 +4765,113 @@ impl VimState {
                 }
             }
         }
+    }
+
+    /// `:map`-family verb body. `spelling` is the matched command word,
+    /// `classes` the modes it covers, `noremap` the `:noremap` half.
+    ///
+    /// Two forms: `lhs rhs` installs (angle notation and `<Leader>` both
+    /// parse), bare `:map` is vim's LISTING ("No mapping found" — the engine
+    /// keeps no listing text, and a silent no-op would hide typos).
+    /// `:unmap` takes only the LHS; a missing mapping is vim's E31.
+    fn ex_map(
+        &mut self,
+        ctx: &mut Ctx,
+        spelling: &str,
+        classes: &[ModeClass],
+        noremap: bool,
+        rest: &str,
+    ) {
+        let unmap = spelling.ends_with("unmap");
+        let mut arg = rest;
+        if let Some(after) = arg.strip_prefix('!') {
+            arg = after.trim_start();
+        }
+        if arg.trim().is_empty() {
+            if unmap {
+                self.report_error(ctx, "E471: Argument required");
+            } else {
+                ctx.host.status_message("No mapping found");
+            }
+            return;
+        }
+        // the LHS ends at the first space/TAB; the rest (trimmed) is the RHS
+        let (lhs, rhs) = match arg.find([' ', '\t']) {
+            Some(i) => (&arg[..i], arg[i + 1..].trim_start()),
+            None => (arg, ""),
+        };
+        let lhs = Self::resolve_leader(lhs);
+        if lhs.trim().is_empty() {
+            self.report_error(ctx, "E474: Invalid argument");
+            return;
+        }
+        if unmap {
+            let mut found = false;
+            for &class in classes {
+                found |= self.keymaps.unmap_str(class, &lhs);
+            }
+            if !found {
+                self.report_error(ctx, &format!("E31: No such mapping: {lhs}"));
+            }
+            return;
+        }
+        if rhs.is_empty() {
+            self.report_error(ctx, "E471: Argument required");
+            return;
+        }
+        let rhs = Self::resolve_leader(rhs);
+        for &class in classes {
+            self.keymaps.map_str_noremap(class, &lhs, &rhs, noremap);
+        }
+    }
+
+    /// `:iabbrev [lhs rhs]` / `:iunabbrev lhs` (+ the `!` and `:ia`/`:iuna`
+    /// prefixes vim accepts). Bare `:iabbrev` lists nothing (same rule as
+    /// [`Self::ex_map`]).
+    fn ex_abbrev(&mut self, ctx: &mut Ctx, unmap: bool, rest: &str) {
+        let mut arg = rest;
+        if let Some(after) = arg.strip_prefix('!') {
+            arg = after.trim_start();
+        }
+        if arg.trim().is_empty() {
+            if unmap {
+                self.report_error(ctx, "E471: Argument required");
+            } else {
+                ctx.host.status_message("No abbreviation found");
+            }
+            return;
+        }
+        let (lhs, rhs) = match arg.find([' ', '\t']) {
+            Some(i) => (&arg[..i], arg[i + 1..].trim_start()),
+            None => (arg, ""),
+        };
+        if unmap {
+            if !self.remove_abbrev(lhs) {
+                self.report_error(ctx, &format!("E119: Not an abbreviation: {lhs}"));
+            }
+            return;
+        }
+        if rhs.is_empty() {
+            self.report_error(ctx, "E471: Argument required");
+            return;
+        }
+        self.define_abbrev(lhs.to_owned(), rhs.to_owned());
+    }
+
+    /// Resolve `<Leader>`/`<LocalLeader>` in a mapping side. The rc parser
+    /// (`config.rs::parse_with_leader`) substitutes from `let mapleader`;
+    /// the runtime verbs have no such variable, so both take vim's default
+    /// `\`.
+    fn resolve_leader(seq: &str) -> String {
+        let leader = Key::char('\\');
+        crate::key::parse_key_sequence(seq)
+            .into_iter()
+            .map(|k| match &k.kind {
+                KeyKind::Named(n) if n == "leader" || n == "localleader" => leader.clone(),
+                _ => k,
+            })
+            .map(|k| k.notation())
+            .collect()
     }
 
     /// `:set` argument tokenizing: split on whitespace, but fold a spaced

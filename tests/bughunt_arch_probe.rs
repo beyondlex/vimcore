@@ -594,7 +594,7 @@ fn arch_count_visual_leaves_no_selection() {
 /// engine: every spelling -> `E492: Not an editor command: map Q x` and the
 ///   mapping is simply absent; U03 -> E492, insert yields `" foo x"`.
 #[test]
-#[ignore = "F6: the :map family is unimplemented (rc-only mappings)"]
+
 fn arch_ex_map_installs_a_normal_mode_mapping() {
     let mut f = Fixture::new("abc\ndef\n");
     ex(&mut f, "map Q x");
@@ -613,8 +613,9 @@ fn arch_ex_map_installs_a_normal_mode_mapping() {
 ///   (the typed `foo` expanded when the trailing space was typed);
 ///   U04 without the abbrev -> `" foo x"`.
 /// engine U03: `E492: Not an editor command: iabbrev foo bar`, buffer `" foo x"`.
+/// `:iabbrev` is implemented (the insert funnel expands on a non-keyword
+/// terminator or Esc); this pin keeps U03.
 #[test]
-#[ignore = "F6: :iabbrev is unimplemented"]
 fn arch_ex_iabbrev_expands_in_insert_mode() {
     let mut f = Fixture::new("x\n");
     ex(&mut f, "iabbrev foo bar");
@@ -623,7 +624,8 @@ fn arch_ex_iabbrev_expands_in_insert_mode() {
         "U03: vim accepts `:iabbrev`; statuses = {:?}",
         f.host.statuses
     );
-    f.feed(["I", " "]);
+    f.feed(["I"]);
+    f.type_text(" ");
     f.type_text("foo ");
     f.feed(["<Esc>"]);
     assert_eq!(f.text(), " bar x\n", "U03: 'foo' expanded to 'bar'");
@@ -636,7 +638,7 @@ fn arch_ex_iabbrev_expands_in_insert_mode() {
 /// (`:unmap` is deliberately not asserted here: in vim an UNMAPPED `Q` is `gQ`,
 /// "go to Ex mode", so the post-unmap shape is a different probe.)
 #[test]
-#[ignore = "F6: :noremap/:unmap are unimplemented"]
+
 fn arch_ex_noremap_unmap_verbs_exist() {
     // a2: buffer `aa\nbb\ncc\n`, cursor 1,1, `jjQ` -> `["aa","bb","c"]`
     let mut f = Fixture::new("aa\nbb\ncc\n");

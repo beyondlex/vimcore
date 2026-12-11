@@ -369,14 +369,18 @@ compensates. Divergence #78.
   Capped at `MAX_DELETED_MARK_BATCHES = 1000` (vim's is `&undolevels`,
   measured 1000 by appending deletes until it stopped growing).
 
-### Still open (pinned with `#[ignore]` in `tests/bughunt_arch_probe.rs`)
+### Closed `#[ignore]` items in `tests/bughunt_arch_probe.rs`
 
-- **F2** `'[`/`']` are never seeded on load (fileio.c:2641-2644 sets
-  `b_op_start`/`b_op_end` after a read). This needs a public buffer-load
-  hook on `VimState`; the engine currently has no "a file was read" event at
-  all, so `d`]`/`` `] `` report E20 on a freshly opened buffer.
-- **F6** the whole `:map`/`:noremap`/`:unmap`/`:abbrev` family reports E492;
-  mappings exist only through the rc file (`src/config.rs`).
+- ~~**F2** `'[`/`']` unseeded on load~~ — LANDED: the host announces a read
+  through `VimState::buffer_loaded(&buf)`, which seeds `'[` at 1:1 and `']`
+  at the last line's first column (a 0-byte read seeds `'[` only, matching
+  vim). The call is the host's, because `VimState::new` has no buffer.
+- ~~**F6** `:map`/`:noremap`/`:unmap`/`:abbrev` reported E492~~ — LANDED:
+  the verbs install into the same `Keymaps` the rc file fills (`map`,
+  `nmap`/`vmap`/`imap`, `noremap` family, `map!`, `unmap` variants with
+  E31, `<Leader>` = `\`); `:iabbrev`/`:iunabbrev` expand through the insert
+  funnel (space/punctuation/Esc terminators, word-boundary match, longest
+  LHS first, E119). Pins: `tests/audit22_map_abbrev.rs`.
 - ~~**F9** `g?`~~ — LANDED: `Operator::Rot13` (normal/visual/block, `g??`
   doubling), ASCII-only with case preserved. Only the column-0 non-moving
   shape remains (divergence #81).
@@ -393,12 +397,13 @@ compensates. Divergence #78.
     measured `col(".") == 3` on `"  ab  cd  \n`); the engine has no buffer-load
     event and starts at offset 0. Hosts must place the cursor themselves —
     pass #4 removed the operator-side compensation that used to hide this.
-79. **`'[`/`']` are unset until the first operator** (F2): vim seeds them to the
-    read range on load, so `` `] ``/`` d`] `` work in a fresh session. The engine
-    reports E20 until some operator has run.
-80. **No `:map`/`:noremap`/`:unmap`/`:abbrev` family** (F6): every one reports
-    E492; mappings exist only via the rc file (`src/config.rs`). Deliberate —
-    the engine owns no user-mapping store at runtime.
+79. **`'[`/`']` need a host load event** (F2): the marks are seeded by
+    `VimState::buffer_loaded(&buf)`. A host that never calls it keeps E20
+    until some operator has run; the engine cannot detect a read on its own.
+80. **`:map` listings are not rendered** (F6): the verbs install, unmap and
+    expand, but a bare `:map` only reports `No mapping found` — there is no
+    mapping-listing text (the rc file is the source of truth a host
+    displays). `:abbrev` (non-insert) and `:cnoremap` remain unimplemented.
 81. **`g?` at column 0 with a non-moving motion** (narrow, after F9 landed):
     vim's `op_tilde` rewrites `start..=end` AFTER `do_pending_operator`'s
     exclusive end adjustment, so `g?0` / `gu0` / `gU0` at 1:1 still touch one

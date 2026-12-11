@@ -43,6 +43,31 @@ impl<T> Trie<T> {
         node.value = Some(value);
     }
 
+    /// Remove the value stored at exactly `keys` (leaves the path, so a
+    /// longer mapping through it keeps working). Returns whether one was
+    /// stored. `:unmap` goes through here.
+    pub fn remove(&mut self, keys: &[Key]) -> bool {
+        fn walk<T>(node: &mut Trie<T>, keys: &[Key]) -> Option<bool> {
+            if keys.is_empty() {
+                return Some(node.value.take().is_some());
+            }
+            let child = node.children.get_mut(&keys[0])?;
+            let removed = walk(child, &keys[1..])?;
+            // prune now-childless nodes so a redefinition does not leave a
+            // dead end that would report Pending forever
+            if child.value.is_none() && child.children.is_empty() {
+                node.children.remove(&keys[0]);
+            }
+            Some(removed)
+        }
+        walk(self, keys).unwrap_or(false)
+    }
+
+    /// Is any value stored in this trie (including below the root)?
+    pub fn is_empty(&self) -> bool {
+        self.value.is_none() && self.children.is_empty()
+    }
+
     /// The longest stored sequence that is a PREFIX of `keys`:
     /// `Some((length, value))` — one walk instead of one [`Self::get`] per
     /// prefix length (trie-miss recovery feeds this on every unmatched key).
@@ -158,6 +183,24 @@ impl Keymaps {
             crate::key::parse_key_sequence(to),
             noremap,
         );
+    }
+
+    /// `:unmap`/`:nunmap`/`:vunmap`/`:iunmap`: drop the mapping whose LHS is
+    /// `from`. Returns whether one existed (vim reports E31 for a missing
+    /// one).
+    pub fn unmap_str(&mut self, class: ModeClass, from: &str) -> bool {
+        let keys = crate::key::parse_key_sequence(from);
+        self.tables
+            .get_mut(&class)
+            .is_some_and(|table| table.remove(&keys))
+    }
+
+    /// Whether `class` has ANY mapping installed — the first half of vim's
+    /// `:map` listing header (`No mapping found` when false).
+    pub fn has_any(&self, class: ModeClass) -> bool {
+        self.tables
+            .get(&class)
+            .is_some_and(|table| !table.is_empty())
     }
 
     pub fn table(&self, class: ModeClass) -> Option<&Trie<Mapping>> {
