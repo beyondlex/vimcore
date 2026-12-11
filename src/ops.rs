@@ -1313,7 +1313,14 @@ pub fn shift_line(vim: &mut VimState, ctx: &mut Ctx, line: usize, right: bool) {
 /// paragraph indent for all wrapped lines. `start` is a byte OFFSET (the
 /// span start); `last_line` is the last affected LINE index.
 pub fn format_lines(vim: &mut VimState, ctx: &mut Ctx, start: usize, last_line: usize) {
-    let width = vim.options.textwidth.max(1);
+    // `textwidth=0` falls back to one column less than the window width
+    // (vim's comp_textwidth: `columns - 1`), NOT to 1 — the old
+    // `textwidth.max(1)` wrapped one word per line.
+    let width = if vim.options.textwidth == 0 {
+        ctx.host.columns().saturating_sub(1).max(1)
+    } else {
+        vim.options.textwidth
+    };
     let ts = vim.options.tabstop.max(1);
     // vim only re-indents the WRAPPED lines when 'autoindent' is set
     // (textformat.c's `!curbuf->b_p_ai` path keeps the break at column 0);

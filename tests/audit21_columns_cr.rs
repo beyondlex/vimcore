@@ -102,3 +102,52 @@ fn zero_line_host_buffer_does_not_panic_the_scroll_motion() {
     }
     assert_eq!(vim.cursor.offset, 0);
 }
+
+/// A block window is measured in VIRTUAL columns: with ts=4, the digit after
+/// a TAB sits at column 4, so a block over column 4 covers BOTH rows and both
+/// increment. A ts=1 column read would see the tab row's digit at column 1
+/// and leave it alone.
+/// Source: vim 9.1 (`set ts=4`, `\tabc`-style probe: setline `"    9"` /
+/// `"\t9"`, cursor col 5, `<C-v>jg<C-a>` → `"    10"` / `"\t11"`).
+#[test]
+fn block_gctrl_a_uses_tabstop_columns() {
+    let mut f = Fixture::at("    9\n\t9\n", 0, 4);
+    f.feed([":", "s", "e", "t", " ", "t", "s", "=", "4", "<CR>"]);
+    f.feed(["<C-v>", "j", "g", "<C-a>"]);
+    assert_eq!(
+        f.text(),
+        "    10\n\t11\n",
+        "vim 9.1 ts=4: the block's column 4 covers both digits"
+    );
+}
+
+/// Block `D`/`C` start at the selection's LEFT display column, measured with
+/// 'tabstop' expansion: on `"abcdef"` / `"\tabcde"` at ts=4 the tab covers
+/// columns 0-3, so a block starting at column 4 deletes `"ef"` / `"abcde"`
+/// and the tab row keeps its tab.
+/// Source: vim 9.1 (`set ts=4`, `<C-v>jlD` from column 5) →
+/// `["abcd", "\t"]`.
+#[test]
+fn block_delete_to_end_uses_tabstop_columns() {
+    let mut f = Fixture::at("abcdef\n\tabcde\n", 0, 4);
+    f.feed([":", "s", "e", "t", " ", "t", "s", "=", "4", "<CR>"]);
+    f.feed(["<C-v>", "j", "l", "D"]);
+    assert_eq!(f.text(), "abcd\n\t\n", "vim 9.1 ts=4");
+}
+
+/// `gq` with `'textwidth'` 0 wraps to the host's window width minus one
+/// (vim's `comp_textwidth`: `Columns - 1`), not to a one-column fallback
+/// that put one word per line.
+/// Source: vim 9.1 `-es` (`set tw=0`, 30 one-char-free words) → lines of 79
+/// columns; the host's `columns()` is 80 by default.
+#[test]
+fn gq_with_zero_textwidth_uses_the_window_width() {
+    let mut f = Fixture::at("aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll\n", 0, 0);
+    f.vim.options_mut().textwidth = 0;
+    f.feed(["g", "q", "q"]);
+    assert_eq!(
+        f.text().lines().count(),
+        1,
+        "vim 9.1: 47 columns fit in the 79-column fallback"
+    );
+}
