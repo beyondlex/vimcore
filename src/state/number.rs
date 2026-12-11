@@ -174,14 +174,12 @@ fn find_number(bytes: &[u8], cur: usize, finish: usize, visual: bool) -> Option<
     };
     // a directly attached minus is part of the number (vim: `-99` + 1 turns
     // into `-98`; `ab-99` with the cursor before it increments to `-98`)
-    let tok_start = if prefix_start > 0
-        && bytes[prefix_start - 1] == b'-'
-        && (!visual || prefix_start > cur)
-    {
-        prefix_start - 1
-    } else {
-        prefix_start
-    };
+    let tok_start =
+        if prefix_start > 0 && bytes[prefix_start - 1] == b'-' && (!visual || prefix_start > cur) {
+            prefix_start - 1
+        } else {
+            prefix_start
+        };
     Some(NumberToken {
         tok_start,
         prefix_start,

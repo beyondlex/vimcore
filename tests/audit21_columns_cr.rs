@@ -199,3 +199,17 @@ fn block_ctrl_a_uses_tabstop_columns() {
     f.feed(["<C-v>", "j", "<C-a>"]);
     assert_eq!(f.text(), "    10\n\t10\n", "vim 9.1 ts=4");
 }
+
+/// Block `A` pads a short row out to the block's right edge in DISPLAY
+/// columns, so a TAB row that already reaches the edge gets no space at all.
+/// Source: vim 9.1 ts=4, `"abcd"` / `"\tabc"`, `<C-v>jlAXY<Esc>` →
+/// `"abcd XY"` / `"\taXYbc"`.
+#[test]
+fn block_append_pads_by_tabstop_columns() {
+    let mut f = Fixture::at("abcd\n\tabc\n", 0, 1);
+    f.feed([":", "s", "e", "t", " ", "t", "s", "=", "4", "<CR>"]);
+    f.feed(["<C-v>", "j", "l", "A"]);
+    f.type_text("XY");
+    f.feed(["<Esc>"]);
+    assert_eq!(f.text(), "abcd XY\n\taXYbc\n", "vim 9.1 ts=4");
+}

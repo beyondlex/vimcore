@@ -3578,13 +3578,18 @@ impl VimState {
         // pads: each row appends at its OWN line end (the block has no
         // shared right edge to pad out to).
         let pads: Vec<(usize, usize)> = if append && !block.dollar {
+            // pad widths are VIRTUAL columns: a TAB in the row covers
+            // 'tabstop' cells, so a ts=1 read padded a tab-indented short row
+            // one space too many (9.1 oracle, block `A` at ts=4)
+            let ts = self.options.tabstop.max(1);
             block
                 .rows
                 .iter()
                 .enumerate()
                 .filter_map(|(i, _)| {
                     let line = block.first_line + i;
-                    let width = crate::buffer::display_column(ctx.buf, ctx.buf.line_end(line));
+                    let width =
+                        crate::buffer::display_column_with(ctx.buf, ctx.buf.line_end(line), ts);
                     // `.then` (lazy): the subtraction must not run when the
                     // row is LONGER than the block — `then_some` would
                     // evaluate `col_hi - width` first and overflow
@@ -6258,10 +6263,9 @@ impl VimState {
                     let ts = self.options.tabstop.max(1);
                     let (a_col, c_col) = (
                         crate::buffer::display_column_with(ctx.buf, anchor, ts),
-                        self.block_cursor_col
-                            .unwrap_or_else(|| {
-                                crate::buffer::display_column_with(ctx.buf, cursor, ts)
-                            }),
+                        self.block_cursor_col.unwrap_or_else(|| {
+                            crate::buffer::display_column_with(ctx.buf, cursor, ts)
+                        }),
                     );
                     self.visual_anchor = Some(crate::buffer::offset_for_display_column_with(
                         ctx.buf, c_line, a_col, ts,
@@ -6314,9 +6318,7 @@ impl VimState {
                 let (a_col, c_col) = (
                     crate::buffer::display_column_with(ctx.buf, anchor, ts),
                     self.block_cursor_col
-                        .unwrap_or_else(|| {
-                            crate::buffer::display_column_with(ctx.buf, cursor, ts)
-                        }),
+                        .unwrap_or_else(|| crate::buffer::display_column_with(ctx.buf, cursor, ts)),
                 );
                 self.visual_anchor = Some(crate::buffer::offset_for_display_column_with(
                     ctx.buf, a_line, c_col, ts,
