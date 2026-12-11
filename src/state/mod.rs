@@ -774,6 +774,24 @@ impl VimState {
         self.cursor.offset
     }
 
+    /// Announce that the host has READ a buffer into the engine: vim seeds
+    /// the operator marks `'[`/`']` from the read range (`src/fileio.c`,
+    /// `b_op_start`/`b_op_end`), so `` `] `` works before any edit. Call this
+    /// after loading text (and after `:e`/`:read`); `:enew` on an empty
+    /// buffer seeds nothing.
+    ///
+    /// The engine cannot do this itself: [`VimState::new`] has no buffer.
+    pub fn buffer_loaded(&mut self, buf: &dyn VimBuffer) {
+        self.marks.set('[', 0);
+        if buf.is_empty() {
+            // an empty read seeds `'[` only; vim leaves `']` unset
+            // (getpos("']") is [0,0,0,0] after `:e` on a 0-byte file)
+            return;
+        }
+        let last = buf.last_line();
+        self.marks.set(']', buf.line_start(last));
+    }
+
     /// `(anchor, cursor, kind)` while in visual mode (raw, unnormalized).
     pub fn visual_selection(&self) -> Option<(usize, usize, VisualKind)> {
         match self.mode {

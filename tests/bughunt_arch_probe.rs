@@ -315,16 +315,13 @@ fn arch_visual_put_with_empty_register_still_deletes_selection() {
 /// engine: P19/Q01/Q02 all report `E20: Mark '[/'] not set`, no motion, no
 /// delete; `marks.resolve('[')` and `resolve(']')` are `None`.
 ///
-/// Harness note: the crate exposes no "buffer loaded" hook (hosts build a
-/// `VimState` and hand over the text), so `Fixture::new(text)` stands in for
-/// "vim just read this file" — which is exactly the state vim seeds the marks
-/// in. The last two blocks are the behavior-level repro and do not depend on
-/// that proxy.
+/// The host announces the read through [`VimState::buffer_loaded`]; without
+/// that call the marks stay unset (the engine never sees the loaded text).
 #[test]
-#[ignore = "F2: no buffer-load hook seeds '[/']"]
 fn arch_operator_marks_are_seeded_on_a_loaded_buffer() {
     // the state-level claim: a loaded buffer already knows its read range
-    let f = Fixture::new("aa\nbb\ncc\ndd\nee\n");
+    let mut f = Fixture::new("aa\nbb\ncc\ndd\nee\n");
+    f.vim.buffer_loaded(&f.buf);
     assert_eq!(
         f.vim.marks.resolve('[', &f.buf),
         Some(0),
@@ -338,6 +335,7 @@ fn arch_operator_marks_are_seeded_on_a_loaded_buffer() {
 
     // the behavioral claims, one per mark
     let mut f = Fixture::at("aa\nbb\ncc\ndd\nee\n", 2, 0);
+    f.vim.buffer_loaded(&f.buf);
     f.feed(["d", "`", "]"]);
     assert_eq!(f.text(), "aa\nbb\nee\n", "Q01: d`] deletes lines 3-4");
     assert_eq!(f.cursor(), 6, "Q01: cursor parks on the new line 3 (3:1)");
@@ -348,6 +346,7 @@ fn arch_operator_marks_are_seeded_on_a_loaded_buffer() {
     );
 
     let mut f = Fixture::at("aa\nbb\ncc\ndd\nee\n", 2, 0);
+    f.vim.buffer_loaded(&f.buf);
     f.feed(["`", "[", "x"]);
     assert_eq!(
         f.text(),
@@ -357,6 +356,7 @@ fn arch_operator_marks_are_seeded_on_a_loaded_buffer() {
     assert_eq!(f.cursor(), 0, "Q02: cursor at 1:1");
 
     let mut f = Fixture::at("aa\nbb\ncc\ndd\nee\n", 2, 0);
+    f.vim.buffer_loaded(&f.buf);
     f.feed(["`", "]", "x"]);
     assert_eq!(
         f.text(),
@@ -364,6 +364,26 @@ fn arch_operator_marks_are_seeded_on_a_loaded_buffer() {
         "P19: `] jumps to 5:1 and x deletes one 'e'"
     );
     assert_eq!(f.cursor(), 12, "P19: cursor at 5:1");
+}
+
+/// `:e` on a 0-byte file seeds `'[` at 1:1 and leaves `']` unset (vim:
+/// `getpos("']")` is `[0,0,0,0]`); a noeol last line seeds `']` at that
+/// line's first column.
+#[test]
+fn buffer_loaded_seeds_the_empty_and_noeol_shapes() {
+    let mut f = Fixture::new("");
+    f.vim.buffer_loaded(&f.buf);
+    assert_eq!(f.vim.marks.resolve('[', &f.buf), Some(0));
+    assert_eq!(f.vim.marks.resolve(']', &f.buf), None);
+
+    let mut f = Fixture::new("aa\nbb\ncc\ndd\nee");
+    f.vim.buffer_loaded(&f.buf);
+    assert_eq!(f.vim.marks.resolve('[', &f.buf), Some(0));
+    assert_eq!(
+        f.vim.marks.resolve(']', &f.buf),
+        Some(f.buf.line_start(4)),
+        "noeol: '] is the last line's first column"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -433,22 +453,14 @@ fn arch_sentence_object_register_text_and_kind() {
 // F9 — `g?` is an operator in vim; the engine falls into the search prompt
 // ---------------------------------------------------------------------------
 
-/// `src/tables.rs:462-466` registers `gu`/`gU`/`g~`/`gq`/`gw` as operators and
-/// there is no `Operator::Rot13` (`src/ops.rs:20-45`), so after `g` the `?` is
-/// not consumed as an operator: it reaches the `?`-backwards-search builtin and
-/// the engine parks in `Mode::CommandLine`, waiting for a pattern. Besides the
-/// missing rot13, that STOLEN keystroke corrupts the search state: the pattern
-/// typed to escape the prompt overwrites `@/` (and the next `n`/`//` searches
-/// for it).
+/// F9 was fixed when `g?` was registered as `Operator::Rot13`; this pin keeps
+/// the operator shape (motion target, `@/` untouched).
 ///
 /// oracle: P17 `g?l` on `aaa\nbbb\n` -> `naa\nbbb\n`, mode `n`;
 ///   K04 `g?l` on `abcdef\nghi\n` -> `nbcdef\nghi\n`;
 ///   P18 `g?G` on `aaa\nbbb\n` -> `nnn\nooo\n` (motion `G` = whole buffer);
 ///   Q05 `/b<CR>g?G<CR>` -> `["aaa","ooo"]`, `@/` STILL `b`, no E486.
-/// engine: P17/P18 -> `mode=CMDLINE`, buffer untouched; Q05 -> E486 "Pattern not
-/// found: G" and `@/` = `G`.
 #[test]
-#[ignore = "F9: g? is not registered as an operator"]
 fn arch_g_rot13_is_an_operator() {
     let mut f = Fixture::new("aaa\nbbb\n");
     f.feed(["g", "?", "l"]);

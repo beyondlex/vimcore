@@ -41,6 +41,9 @@ let mut vim = VimState::new();
 let mut buf = MyBuffer::default();   // implements VimBuffer + VimBufferMut
 let mut host = MyHost::default();    // implements VimHost (viewport/clipboard/undo hooks)
 
+// announce a file READ (vim seeds the '['/']' operator marks then)
+vim.buffer_loaded(&buf);
+
 let mut ctx = Ctx { buf: &mut buf, host: &mut host };
 // one key per call; `Key::parse` handles a single keystroke
 // (`vimcore::key::parse_key_sequence("dw")` splits a sequence into keys)
