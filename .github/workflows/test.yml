@@ -1,6 +1,7 @@
 name: test
 
-# The suite is ~90 test targets and a compile error in any ONE of them aborts
+# The suite is ~90 test targets (94 `tests/*.rs` files today) and a compile
+# error in any ONE of them aborts
 # the whole `cargo test` run silently -- it looks like a pass. `cargo build
 # --tests` first turns that into a loud, early failure; `--no-fail-fast` then
 # reports every failing target in one pass instead of the first one.
