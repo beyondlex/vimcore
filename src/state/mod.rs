@@ -600,7 +600,9 @@ pub struct VimState {
     /// while it was a mapping prefix, and the `x` breaks the prefix in the
     /// same walk; a single Option overwrote the `j` and the character was
     /// lost from the buffer).
-    pub(crate) pending_unknown_chars: Vec<char>,
+    /// A `VecDeque`: hosts drain it one char per event, so popping the
+    /// front must not shift the rest (same reason as `pending_keys`).
+    pub(crate) pending_unknown_chars: VecDeque<char>,
 }
 
 impl Default for VimState {
@@ -730,7 +732,7 @@ impl VimState {
             open_undo: None,
             undo_group_announced: false,
             edit_generation: 0,
-            pending_unknown_chars: Vec::new(),
+            pending_unknown_chars: VecDeque::new(),
         }
     }
 
@@ -1002,7 +1004,7 @@ impl VimState {
     /// `None` clears it (the host's composition ended, nothing is pending).
     pub fn set_pending_unknown_char(&mut self, c: Option<char>) {
         match c {
-            Some(c) => self.pending_unknown_chars.push(c),
+            Some(c) => self.pending_unknown_chars.push_back(c),
             None => self.pending_unknown_chars.clear(),
         }
     }
@@ -1012,17 +1014,13 @@ impl VimState {
     /// text-input path, in order. Drained by the host as the platform
     /// replays them.
     pub fn take_pending_unknown_chars(&mut self) -> Vec<char> {
-        std::mem::take(&mut self.pending_unknown_chars)
+        self.pending_unknown_chars.drain(..).collect()
     }
 
     /// Single-char spelling of [`VimState::take_pending_unknown_chars`] for
     /// hosts that place one char per event.
     pub fn take_pending_unknown_char(&mut self) -> Option<char> {
-        if self.pending_unknown_chars.is_empty() {
-            None
-        } else {
-            Some(self.pending_unknown_chars.remove(0))
-        }
+        self.pending_unknown_chars.pop_front()
     }
 
     /// Column helper for vertical motions.

@@ -344,7 +344,7 @@ impl VimState {
         // printable text: let the host/IME decide *unless* an insert mapping
         // is interested (e.g. `jk` -> Esc)
         if let Some(c) = key.printable_char() {
-            self.pending_unknown_chars.push(c);
+            self.pending_unknown_chars.push_back(c);
             return ProcessOutcome::Unknown;
         }
 
