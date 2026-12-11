@@ -3045,20 +3045,6 @@ fn visual_line_append_dot_replays_the_selection() {
 }
 
 #[test]
-fn float_increment_records_the_changelist() {
-    // the float arm of C-a skipped `bump`: no changelist entry, no `'.`,
-    // no host.changed() — unlike the integer path (replace_number).
-    // `g;` must jump back to the changed line.
-    let mut f = Fixture::new("1.5\nmarker\n");
-    f.feed(["<C-a>", "G", "g", ";"]);
-    assert_eq!(
-        f.line(),
-        0,
-        "vim 9.1: float C-a adds a changelist entry (g; jumps back)"
-    );
-}
-
-#[test]
 fn delete_key_bells_on_an_empty_line() {
     // vim: <Del> on an empty line is a failed `x` — it beeps. The Del arm
     // used to skip the bell the `x` arm has.
@@ -3805,4 +3791,19 @@ fn unnamed_reg(f: &Fixture) -> Option<(String, vimcore::registers::RegisterKind)
         .get('"')
         .cloned()
         .map(|r| (r.text, r.kind))
+}
+#[test]
+fn number_increment_records_the_changelist() {
+    // `C-a` edits through `replace_number`, which must bump the changelist
+    // (`.` repeat, `'.` mark, host.changed() and the hlsearch republish).
+    // The cursor sits on the `.` of `1.5`: vim's `do_addsub()` (src/ops.c)
+    // increments the digit run it finds next (`5`), not a float token.
+    let mut f = Fixture::new("1.5\nmarker\n");
+    f.feed(["l", "<C-a>", "G", "g", ";"]);
+    assert_eq!(f.text(), "1.6\nmarker\n");
+    assert_eq!(
+        f.line(),
+        0,
+        "vim 9.1: C-a adds a changelist entry (g; jumps back)"
+    );
 }

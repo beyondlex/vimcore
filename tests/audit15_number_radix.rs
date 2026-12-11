@@ -57,3 +57,14 @@ fn decimal_stays_signed() {
     assert_eq!(run("-1\n", &["<C-a>"]), "0\n");
     assert_eq!(run("-1\n", &["<C-x>"]), "-2\n");
 }
+
+#[test]
+fn a_dot_ahead_is_not_a_float_token() {
+    // vim's do_addsub() (src/ops.c) parses integers only. With the cursor on
+    // the `.` of `1.5` it walks to the next digit run and increments THAT, so
+    // the fractional digit goes up and the integer part stays: `1.6`, not a
+    // float `2.5`. 9.1 typeahead probe (cursor column 1 and 2 agree).
+    assert_eq!(run("1.5\n", &["l", "<C-a>"]), "1.6\n");
+    assert_eq!(run("12.5\n", &["2", "l", "<C-a>"]), "12.6\n");
+    assert_eq!(run("-1.5\n", &["2", "l", "<C-a>"]), "-1.6\n");
+}

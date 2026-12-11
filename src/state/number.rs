@@ -1,9 +1,9 @@
 //! `C-a` / `C-x`: the number-at-cursor increment/decrement — the radix
 //! handling (`nrformats=bin,octal,hex` defaults: `0b101`+2 → `0b111`,
-//! `077`+3 → `0102`, `0x1f`+2 → `0x21`), the float form and the cursor
-//! parking on the result's last digit. Extracted from the state module
-//! body; the methods are [`VimState`] members exactly as in the monolith
-//! and touch only the cursor fields plus the engine's edit funnels.
+//! `077`+3 → `0102`, `0x1f`+2 → `0x21`) and the cursor parking on the
+//! result's last digit. Extracted from the state module body; the methods
+//! are [`VimState`] members exactly as in the monolith and touch only the
+//! cursor fields plus the engine's edit funnels.
 
 use crate::state::{Ctx, VimState};
 
@@ -80,47 +80,13 @@ impl VimState {
                     }
                 }
             } else {
+                // vim's do_addsub() (src/ops.c) only understands integer
+                // literals: from a non-digit position it moves to the NEXT
+                // digit run and adds there. A `.` in front of that run does
+                // not turn the token into a float (`1.5` with the cursor on
+                // the `.` increments the `5` to `1.6`; 9.1 probe).
                 match (cur..text.len()).find(|&i| bytes[i].is_ascii_digit()) {
-                    Some(i) => {
-                        // a float token ahead (`1.5` with the cursor on the
-                        // `.`): vim finds the WHOLE float and adds delta in
-                        // floating point (oracle: `.` of `1.5` + C-a →
-                        // `2.5` — audit B2; the old forward scan landed on
-                        // the `5` and produced `1.6`)
-                        if i >= 2 && bytes[i - 1] == b'.' && bytes[i - 2].is_ascii_digit() {
-                            let mut fstart = i - 2;
-                            while fstart > 0
-                                && (bytes[fstart - 1].is_ascii_digit() || bytes[fstart - 1] == b'.')
-                            {
-                                fstart -= 1;
-                            }
-                            let mut fend = i;
-                            while fend < text.len() && bytes[fend].is_ascii_digit() {
-                                fend += 1;
-                            }
-                            let float_text = &text[fstart..fend];
-                            if let Ok(v) = float_text.parse::<f64>() {
-                                let result = v + delta as f64;
-                                let formatted = if result == result.trunc() && result.abs() < 1e15 {
-                                    format!("{:.1}", result)
-                                } else {
-                                    format!("{result}")
-                                };
-                                self.begin_edit();
-                                self.edit_replace(ctx, start + fstart..start + fend, &formatted);
-                                // the integer path bumps inside the edit group
-                                // (replace_number) — the float path used to
-                                // skip it, losing the changelist entry, the
-                                // `'. mark, host.changed() and the hlsearch
-                                // republish for float C-a
-                                self.bump(ctx);
-                                self.end_edit(ctx);
-                                self.land_cursor(ctx.buf, start + fstart + formatted.len() - 1);
-                                return true;
-                            }
-                        }
-                        i
-                    }
+                    Some(i) => i,
                     None => return false,
                 }
             }

@@ -109,11 +109,13 @@ fn b1_hex_letter_digits() {
     );
 }
 
-/// B2: the forward search over non-digit positions finds the whole float token and increments it as a float.
+/// B2: the forward search from a non-digit position moves to the NEXT digit
+/// run and increments it. vim's `do_addsub()` (`src/ops.c`) does not parse a
+/// float: the `.` in `1.5` is not part of the number it finds.
 #[test]
 fn b2_float_forward_search() {
     let f = edit("v 1.5 w\n", 0, 3, &["<C-a>"]);
-    assert_eq!(f.text(), "v 2.5 w\n", "actual {:?}", f.text());
+    assert_eq!(f.text(), "v 1.6 w\n", "actual {:?}", f.text());
 }
 
 // ------------------------------------------------------------- C :s replacement side
