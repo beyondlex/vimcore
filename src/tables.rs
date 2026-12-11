@@ -108,6 +108,10 @@ pub enum VisualCmd {
     /// `g C-a`: SEQUENTIAL increment — each selected line's number grows by
     /// one more than the previous (audit K1)
     SequentialIncrement,
+    /// `{Visual}C-a` / `{Visual}C-x`: vim's non-sequential window increment —
+    /// every covered line gets the SAME `delta` (`:h v_CTRL-A`).
+    IncrementNumber,
+    DecrementNumber,
     Join {
         literal: bool,
     }, // J / gJ
@@ -213,6 +217,8 @@ impl VisualCmd {
             | VisualCmd::PutReplaceKeep
             | VisualCmd::InsertAtSelection { .. }
             | VisualCmd::SequentialIncrement
+            | VisualCmd::IncrementNumber
+            | VisualCmd::DecrementNumber
             | VisualCmd::Join { .. }
             | VisualCmd::ReplaceChar => true,
             VisualCmd::LinewiseOp(op) => op.is_edit(),
@@ -912,6 +918,8 @@ fn build_rows() -> Vec<(Vec<Key>, Phase, CmdKind)> {
         &["g", "<C-a>"],
         CmdKind::Visual(VisualCmd::SequentialIncrement),
     );
+    b.visual(&["<C-a>"], CmdKind::Visual(VisualCmd::IncrementNumber));
+    b.visual(&["<C-x>"], CmdKind::Visual(VisualCmd::DecrementNumber));
     b.visual(
         &["g", "J"],
         CmdKind::Visual(VisualCmd::Join { literal: true }),

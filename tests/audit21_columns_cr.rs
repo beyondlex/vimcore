@@ -151,3 +151,51 @@ fn gq_with_zero_textwidth_uses_the_window_width() {
         "vim 9.1: 47 columns fit in the 79-column fallback"
     );
 }
+
+/// Visual `C-a`/`C-x` work on the selected byte window, one number per
+/// covered line, non-sequentially (vim's `do_addsub` with a `length`).
+/// Sources: vim 9.1 `-S` probes —
+/// `v$` on `12345` → `12346`; `vll` on `12345` → `12445`;
+/// `v` on the `2` of `123` → `133`;
+/// `Vj` on `111`/`222`/`333` from line 2 → `223`/`334`;
+/// `<C-x>` on `0` → `-1`.
+#[test]
+fn visual_ctrl_a_increments_the_selected_window() {
+    let f = edit("12345\n", 0, 0, &["v", "$", "<C-a>"]);
+    assert_eq!(f.text(), "12346\n", "v$ C-a");
+    let f = edit("12345\n", 0, 0, &["v", "l", "l", "<C-a>"]);
+    assert_eq!(f.text(), "12445\n", "vll C-a rewrites only 123");
+    let f = edit("123\n", 0, 1, &["v", "<C-a>"]);
+    assert_eq!(f.text(), "133\n", "v on the 2 rewrites just that digit");
+    let f = edit("0\n", 0, 0, &["v", "<C-x>"]);
+    assert_eq!(f.text(), "-1\n", "C-x on 0 crosses zero");
+    let mut f = Fixture::at("111\n222\n333\n", 1, 0);
+    f.feed(["V", "j", "<C-a>"]);
+    assert_eq!(f.text(), "111\n223\n334\n", "Vj C-a covers lines 2-3");
+}
+
+/// `g<C-a>` stays sequential (line i gets `count*(i+1)`); plain `<C-a>` is
+/// the same delta everywhere, even with a count.
+/// Sources: vim 9.1 — `Vj2g<C-a>` on three `1`s → `3/5/7`;
+/// `Vj2<C-a>` → `3/3/3`.
+#[test]
+fn visual_gctrl_a_stays_sequential_while_ctrl_a_is_flat() {
+    let mut f = Fixture::at("1\n1\n1\n", 0, 0);
+    f.feed(["V", "j", "j", "2", "g", "<C-a>"]);
+    assert_eq!(f.text(), "3\n5\n7\n", "g<C-a> is sequential");
+    let mut f = Fixture::at("1\n1\n1\n", 0, 0);
+    f.feed(["V", "j", "j", "2", "<C-a>"]);
+    assert_eq!(f.text(), "3\n3\n3\n", "plain C-a is flat");
+}
+
+/// A block's window is measured with 'tabstop' columns for `C-a` too: with
+/// ts=4 a block over column 4 covers the digits after "    " and after a TAB.
+/// Source: vim 9.1 `<C-v>j<C-a>` on `"    9"` / `"\t9"` → `"    10"`,
+/// `"\t10"`.
+#[test]
+fn block_ctrl_a_uses_tabstop_columns() {
+    let mut f = Fixture::at("    9\n\t9\n", 0, 4);
+    f.feed([":", "s", "e", "t", " ", "t", "s", "=", "4", "<CR>"]);
+    f.feed(["<C-v>", "j", "<C-a>"]);
+    assert_eq!(f.text(), "    10\n\t10\n", "vim 9.1 ts=4");
+}

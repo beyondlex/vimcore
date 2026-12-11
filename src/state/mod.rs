@@ -6549,6 +6549,21 @@ impl VimState {
             }
             // `g C-a`: sequential increment — line i gets +count+i (oracle:
             // three `1`s → 2/3/4 at count 1; audit K1)
+            VisualCmd::IncrementNumber | VisualCmd::DecrementNumber => {
+                // `{Visual}C-a`/`C-x` are NON-sequential: every covered line
+                // gets the same `count * delta` (`:h v_CTRL-A`; 9.1 oracle
+                // `VjC-a` on three `1`s → `2/2/2`).
+                let delta = if cmd == VisualCmd::DecrementNumber {
+                    -1
+                } else {
+                    1
+                };
+                let gen = self.edit_generation;
+                self.begin_edit();
+                self.visual_increment(ctx, delta);
+                self.end_edit(ctx);
+                self.bump_if_edited(ctx, gen);
+            }
             VisualCmd::SequentialIncrement => {
                 // in BLOCK mode the block's column window bounds both the
                 // rows and the columns that may increment (audit C4 — the
