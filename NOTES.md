@@ -60,6 +60,38 @@ Every semantic change below is pinned against `/usr/bin/vim` 9.1 (the
    `Abc`, and at column 0 of a later line it uppercases that whole line.
    `d0`/`y0` stay empty no-ops. Pin: `tests/audit12_objects_ops.rs`.
 
+## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #8 (2026-12-11, parallel audits)
+
+Column/selection fixes (each pinned against `/usr/bin/vim` 9.1, script
+channel where CTRL-notation keys are needed):
+
+1. `r<C-E>`/`r<C-Y>` read the neighbor at the VIRTUAL column (`ins_copychar`
+   speaks `w_virtcol`): at ts=4 a leading TAB puts the cursor's 'a' on
+   column 5, so `r<C-E>` copies the neighbor's column-5 char, not its
+   column-2 one. Pins: `tests/audit21_columns_cr.rs`.
+2. `ge`/`gE` treat a bare CR as Punct (audit B8's classification): `$ge`
+   on `ab\rcd` lands on the ^M. Pin: `tests/audit21_columns_cr.rs`.
+3. A 0-line host buffer no longer panics the page-motion clamp
+   (`i64::clamp` with min > max); the read went through `last_line()`.
+4. `{Visual}C-a`/`C-x` were unbound: vim increments one number per covered
+   line, clipped to the selection window, NON-sequentially (`VjC-a` gives
+   the same delta everywhere; `g<C-a>` stays sequential). Block windows and
+   block `D`/`C` left edges are measured in 'tabstop' columns. Pins:
+   `tests/audit21_columns_cr.rs`.
+5. `gq` with `'textwidth'` 0 wraps to `columns - 1` (vim's
+   `comp_textwidth`) instead of the one-column fallback.
+6. `]p`/`[p` indent widths and `gq` width accounting count a TAB as
+   `'tabstop'` cells; `gq` only re-indents continuation lines under
+   'autoindent' (textformat.c's `b_p_ai` gate).
+7. `C-a` on a non-digit walks to the next digit RUN (vim's `do_addsub`
+   reads integers only); the old float arm turned `1.5` into `2.5`.
+
+Refactors: one `buffer::indent_whitespace` composes every synthesized
+indent (shift, `<C-t>`/`<C-d>`, `:le`/`:ce`/`:ri`, `]p`), one
+`buffer::char_offset_covering_column` is the strict "char in this cell"
+lookup (`i<C-e>` and `r<C-e>`), and `C-a`'s token scan is one
+`find_number` shared by normal and visual modes.
+
 Refactors (no behaviour change): one escape-aware delimiter scan
 (`VimState::scan_unescaped`) backs every Ex address/search scanner, and
 `:set`'s per-token grammar moved out of `ex_set` into
