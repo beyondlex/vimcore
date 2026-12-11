@@ -3308,6 +3308,11 @@ impl VimState {
             crate::mode::VisualKind::Block,
         ));
         self.pending_visual_cursor = Some(self.cursor.offset);
+        // every block column read below is a VIRTUAL column: a leading TAB
+        // covers 'tabstop' cells, so a ts=1 read puts the same digit at a
+        // different column on tab-indented rows (9.1 oracle, `<C-v>jlD` on
+        // `abcdef`/`\tabcde` at ts=4 deletes from column 2 on both rows)
+        let ts = self.options.tabstop.max(1);
         match op {
             // blockwise `D`: from the block's left column to each row's END
             // (`:h v_D` — audit G2; the old miss fell through to the
@@ -3316,8 +3321,12 @@ impl VimState {
                 let rows: Vec<std::ops::Range<usize>> = (block.first_line
                     ..=block.first_line + block.rows.len() - 1)
                     .map(|line| {
-                        let col = block.col_lo;
-                        let from = crate::buffer::offset_for_display_column(ctx.buf, line, col);
+                        let from = crate::buffer::offset_for_display_column_with(
+                            ctx.buf,
+                            line,
+                            block.col_lo,
+                            ts,
+                        );
                         from..ctx.buf.line_end(line)
                     })
                     .collect();
@@ -3385,8 +3394,12 @@ impl VimState {
                 let ranges: Vec<std::ops::Range<usize>> = (block.first_line
                     ..=block.first_line + block.rows.len() - 1)
                     .map(|line| {
-                        let from =
-                            crate::buffer::offset_for_display_column(ctx.buf, line, block.col_lo);
+                        let from = crate::buffer::offset_for_display_column_with(
+                            ctx.buf,
+                            line,
+                            block.col_lo,
+                            ts,
+                        );
                         from..ctx.buf.line_end(line)
                     })
                     .collect();
@@ -6595,7 +6608,11 @@ impl VimState {
                         let mut found: Option<usize> = None;
                         let mut probe = ls;
                         while probe < le {
-                            let col = crate::buffer::display_column(ctx.buf, probe);
+                            let col = crate::buffer::display_column_with(
+                                ctx.buf,
+                                probe,
+                                self.options.tabstop,
+                            );
                             if col >= col_hi {
                                 break;
                             }
