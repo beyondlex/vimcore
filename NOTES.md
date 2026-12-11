@@ -16,6 +16,33 @@ the other rounds use the commit of the corresponding round). This file
 keeps a summary section per round (round / findings / fixes / key
 points); the per-item evidence lives in git history.
 
+## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #9 (2026-12-11, audit follow-up)
+
+Each change is pinned against `/usr/bin/vim` 9.1 (`-es` scripts; messages
+read back through `v:errmsg` where the `-es` channel swallows them).
+
+1. Decimal `C-a`/`C-x` run on vim's unsigned 64-bit parse, not `i64`.
+   `do_addsub` reads the literal with `vim_str2nr` into a `uvarnumber_T`
+   and sets `overflow` when it does not fit; an overflowed literal is left
+   untouched (not saturated). Reaching `9223372036854775807` then `C-a`
+   gives `9223372036854775808`, and `18446744073709551616` + either key is
+   a no-op. The typed count is capped at `999999999`, vim's `normal.c`
+   clamp, not 1e9. (The sequential `g C-a` per-row multiplier keeps its
+   own arithmetically larger delta — only the typed count is capped.)
+   Pin: `tests/audit15_number_radix.rs`.
+2. `:iabbrev` treats `_` as a word character (`vim_iswordc`), so `_foo`
+   and `a_foo` never expand `foo`; a chunk expands at most once and the
+   literal remainder is not rescanned. Pin: `tests/audit26_state_core.rs`.
+3. `:map`-family `!` legality: only bare `:map`, `:noremap` and `:unmap`
+   carry `EX_BANG` in `ex_cmds.h`; `:nmap!`, `:vunmap!` and the
+   abbreviation verbs answer `E477`. `:iunabbrev` on a missing LHS is
+   `E24`; a bare `:iunabbrev` is `E474`. Pin: `tests/audit22_map_abbrev.rs`.
+
+Refactors: one `buffer::clamped_pair` floors and normalizes every
+pre-edit byte pair (the visual bounds repeated the floor-then-min/max
+inline); `pending_unknown_chars` is a `VecDeque`, so the per-event
+`pop_front` no longer shifts the queue.
+
 ## 0⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺⁺ — 2026-12 review pass #7 (2026-12-10, solo audit + refactor pass)
 
 Every semantic change below is pinned against `/usr/bin/vim` 9.1 (the

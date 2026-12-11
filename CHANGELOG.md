@@ -10,6 +10,19 @@ and the version numbers match `Cargo.toml`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`C-a`/`C-x` decimal overflow follows vim**: literals are read as
+  unsigned 64-bit (a value past `u64::MAX` is left untouched, not
+  saturated) and the typed count is capped at vim's `999999999` instead of
+  `1_000_000_000`. A host that prints `showcmd` sees the corrected cap.
+- **`:iabbrev` keyword boundary**: `_` is a word character, so `_foo` /
+  `a_foo` no longer trigger an `foo` abbreviation; an IME chunk expands at
+  most once and leaves its remainder literal.
+- **Runtime `:map`-family `!`**: only `:map`, `:noremap` and `:unmap`
+  accept `!`; `:nmap!` and the abbreviation verbs report vim's `E477`
+  (`:iunabbrev` on a missing LHS reports `E24`).
+
 ## [0.6.0] - 2026-12-03
 
 The 2026-11/12 review passes land as one release. Two host-facing breaks:
